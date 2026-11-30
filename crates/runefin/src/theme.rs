@@ -322,7 +322,7 @@ pub fn focus_glow(rect: [f32; 4]) -> El {
 }
 
 /// Give a big-screen control the pointer's neutral wash while it holds keyboard focus. Return
-/// activation comes from `rune::set_return_activates`, not from a highlight colour.
+/// activation comes from `Cx::press_on_return` (set by the view), not from a highlight colour.
 pub fn tv_focus(el: El) -> El {
     if is_big_screen() {
         // The pointer's neutral wash plus the same ring the desktop draws: the wash alone was

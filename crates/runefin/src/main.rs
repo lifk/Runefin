@@ -57,6 +57,13 @@ use state::{Route, State, Step, TextTarget};
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let bench = crate::bench::view_started();
+    // A TV remote's OK button arrives as Return: let it press the focused control, not only
+    // the rows and links that already take it. The desk layout keeps Return for the default
+    // button, so the opt-in follows the big-screen flag (it used to be a process-wide switch
+    // set at startup, which leaked between tests in one binary).
+    if s.big_screen {
+        cx.press_on_return();
+    }
     // The root's own rect is the window's content size; remembering it makes the next launch
     // open at the size the reader left. The write itself happens on close, not here.
     // Rune calls an element's own key handler before its focus-group navigation. Without this
@@ -1360,9 +1367,6 @@ fn main() {
         // The window's physical height sets the scale; 720 points of design keeps the same
         // layout at 1080p (1.5x) and 4K (3x).
         rune::set_design_height(Some(720.0));
-        // A TV remote's OK button arrives as Return; make it press the focused control, not
-        // only the rows and links that already took it.
-        rune::set_return_activates(true);
         crate::theme::set_big_screen(true);
     }
     let mut size = if startup.window_width >= 900.0 && startup.window_height >= 600.0 {
@@ -5961,8 +5965,6 @@ mod tests {
 
     #[test]
     fn a_settings_section_moves_the_selector_into_its_pane() {
-        // The big-screen entry sets this; the remote's OK arrives as Enter.
-        rune::set_return_activates(true);
         let env = Env {
             system_dark: true,
             scale: 1.5,
@@ -5986,6 +5988,88 @@ mod tests {
             rt.focused_key().as_deref(),
             Some("setting-subtitle-mode-value"),
             "the section list puts the selector in the pane it names"
+        );
+    }
+
+    /// A remote's OK arrives as Return. The view opts the big-screen tree into
+    /// `Cx::press_on_return`, so an ordinary card presses like the rows and links always did.
+    #[test]
+    fn a_tv_return_opens_the_focused_library_card() {
+        let env = Env {
+            system_dark: true,
+            scale: 1.5,
+        };
+        let mut state = library_state(12);
+        state.big_screen = true;
+        let mut rt = Runtime::new(state, view, (1280.0, 720.0), env);
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("library-film-000", true));
+        rt.frame(0.016);
+        assert_eq!(rt.focused_key().as_deref(), Some("library-film-000"));
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Default::default(),
+        });
+        rt.frame(0.032);
+        assert!(
+            matches!(rt.state.route, Route::Detail { .. }),
+            "Return opens the focused card on the TV"
+        );
+    }
+
+    /// The desk layout keeps Return for the default button: a focused card is not a press
+    /// target there, and the view only opts in while `big_screen` is set.
+    #[test]
+    fn the_desk_return_leaves_a_focused_card_alone() {
+        let env = Env {
+            system_dark: true,
+            scale: 1.5,
+        };
+        let mut rt = Runtime::new(library_state(12), view, (1280.0, 720.0), env);
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("library-film-000", true));
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Default::default(),
+        });
+        rt.frame(0.032);
+        assert!(
+            matches!(rt.state.route, Route::Library { .. }),
+            "the desk layout does not press a focused card with Return"
+        );
+    }
+
+    /// The same opt-in reaches a dialog's buttons, not only the page underneath.
+    #[test]
+    fn a_tv_return_presses_a_button_in_a_dialog() {
+        let env = Env {
+            system_dark: true,
+            scale: 1.5,
+        };
+        let mut state = home_state();
+        state.big_screen = true;
+        state.route = Route::Detail {
+            id: "metropolis".into(),
+        };
+        state.detail = Some(demo::movie_detail());
+        state.open_playlist_create();
+        let mut rt = Runtime::new(state, view, (1280.0, 720.0), env);
+        rt.frame(0.0);
+        assert!(
+            rt.find("playlist-create-cancel").is_some(),
+            "the prompt is open"
+        );
+        rt.update(|_, tx| tx.focus("playlist-create-cancel", true));
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Default::default(),
+        });
+        rt.frame(0.032);
+        assert!(
+            !rt.state.playlist_create_open,
+            "Return presses the prompt's Cancel on the TV"
         );
     }
 
