@@ -26,7 +26,7 @@ dependencies = [
 [[package]]
 name = "accesskit_atspi_common"
 version = "0.21.1"
-source = "git+https://github.com/lifk/rune?rev=9c60c205bfee2d0ba9346f785126eeb48bda2426#9c60c205bfee2d0ba9346f785126eeb48bda2426"
+source = "git+https://github.com/lifk/rune?rev=c8dacb13b4a8a0983215a5f30e8292c23fda8973#c8dacb13b4a8a0983215a5f30e8292c23fda8973"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -3106,7 +3106,7 @@ dependencies = [
 [[package]]
 name = "rune"
 version = "0.0.1"
-source = "git+https://github.com/lifk/rune?rev=9c60c205bfee2d0ba9346f785126eeb48bda2426#9c60c205bfee2d0ba9346f785126eeb48bda2426"
+source = "git+https://github.com/lifk/rune?rev=c8dacb13b4a8a0983215a5f30e8292c23fda8973#c8dacb13b4a8a0983215a5f30e8292c23fda8973"
 dependencies = [
  "accesskit",
  "accesskit_android",
@@ -3179,7 +3179,7 @@ dependencies = [
 [[package]]
 name = "rune-core"
 version = "0.0.1"
-source = "git+https://github.com/lifk/rune?rev=9c60c205bfee2d0ba9346f785126eeb48bda2426#9c60c205bfee2d0ba9346f785126eeb48bda2426"
+source = "git+https://github.com/lifk/rune?rev=c8dacb13b4a8a0983215a5f30e8292c23fda8973#c8dacb13b4a8a0983215a5f30e8292c23fda8973"
 dependencies = [
  "js-sys",
  "libc",
@@ -3198,7 +3198,7 @@ dependencies = [
 [[package]]
 name = "rune-edit"
 version = "0.0.1"
-source = "git+https://github.com/lifk/rune?rev=9c60c205bfee2d0ba9346f785126eeb48bda2426#9c60c205bfee2d0ba9346f785126eeb48bda2426"
+source = "git+https://github.com/lifk/rune?rev=c8dacb13b4a8a0983215a5f30e8292c23fda8973#c8dacb13b4a8a0983215a5f30e8292c23fda8973"
 dependencies = [
  "js-sys",
  "parley",
@@ -3212,7 +3212,7 @@ dependencies = [
 [[package]]
 name = "rune-gpu"
 version = "0.0.1"
-source = "git+https://github.com/lifk/rune?rev=9c60c205bfee2d0ba9346f785126eeb48bda2426#9c60c205bfee2d0ba9346f785126eeb48bda2426"
+source = "git+https://github.com/lifk/rune?rev=c8dacb13b4a8a0983215a5f30e8292c23fda8973#c8dacb13b4a8a0983215a5f30e8292c23fda8973"
 dependencies = [
  "bytemuck",
  "objc2 0.6.5",
@@ -3230,7 +3230,7 @@ dependencies = [
 [[package]]
 name = "rune-image"
 version = "0.0.1"
-source = "git+https://github.com/lifk/rune?rev=9c60c205bfee2d0ba9346f785126eeb48bda2426#9c60c205bfee2d0ba9346f785126eeb48bda2426"
+source = "git+https://github.com/lifk/rune?rev=c8dacb13b4a8a0983215a5f30e8292c23fda8973#c8dacb13b4a8a0983215a5f30e8292c23fda8973"
 dependencies = [
  "blake3",
  "image",
@@ -3248,7 +3248,7 @@ dependencies = [
 [[package]]
 name = "rune-media"
 version = "0.0.1"
-source = "git+https://github.com/lifk/rune?rev=9c60c205bfee2d0ba9346f785126eeb48bda2426#9c60c205bfee2d0ba9346f785126eeb48bda2426"
+source = "git+https://github.com/lifk/rune?rev=c8dacb13b4a8a0983215a5f30e8292c23fda8973#c8dacb13b4a8a0983215a5f30e8292c23fda8973"
 dependencies = [
  "ash",
  "blake3",
@@ -3277,12 +3277,12 @@ dependencies = [
 [[package]]
 name = "rune-motion"
 version = "0.1.0"
-source = "git+https://github.com/lifk/rune?rev=9c60c205bfee2d0ba9346f785126eeb48bda2426#9c60c205bfee2d0ba9346f785126eeb48bda2426"
+source = "git+https://github.com/lifk/rune?rev=c8dacb13b4a8a0983215a5f30e8292c23fda8973#c8dacb13b4a8a0983215a5f30e8292c23fda8973"
 
 [[package]]
 name = "rune-spell"
 version = "0.0.1"
-source = "git+https://github.com/lifk/rune?rev=9c60c205bfee2d0ba9346f785126eeb48bda2426#9c60c205bfee2d0ba9346f785126eeb48bda2426"
+source = "git+https://github.com/lifk/rune?rev=c8dacb13b4a8a0983215a5f30e8292c23fda8973#c8dacb13b4a8a0983215a5f30e8292c23fda8973"
 dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -3295,7 +3295,7 @@ dependencies = [
 [[package]]
 name = "rune-staging"
 version = "0.0.1"
-source = "git+https://github.com/lifk/rune?rev=9c60c205bfee2d0ba9346f785126eeb48bda2426#9c60c205bfee2d0ba9346f785126eeb48bda2426"
+source = "git+https://github.com/lifk/rune?rev=c8dacb13b4a8a0983215a5f30e8292c23fda8973#c8dacb13b4a8a0983215a5f30e8292c23fda8973"
 dependencies = [
  "wgpu",
  "windows",
@@ -3304,7 +3304,7 @@ dependencies = [
 [[package]]
 name = "rune-taffy"
 version = "0.0.1"
-source = "git+https://github.com/lifk/rune?rev=9c60c205bfee2d0ba9346f785126eeb48bda2426#9c60c205bfee2d0ba9346f785126eeb48bda2426"
+source = "git+https://github.com/lifk/rune?rev=c8dacb13b4a8a0983215a5f30e8292c23fda8973#c8dacb13b4a8a0983215a5f30e8292c23fda8973"
 dependencies = [
  "stacker",
  "taffy",
@@ -3313,7 +3313,7 @@ dependencies = [
 [[package]]
 name = "rune-text"
 version = "0.0.1"
-source = "git+https://github.com/lifk/rune?rev=9c60c205bfee2d0ba9346f785126eeb48bda2426#9c60c205bfee2d0ba9346f785126eeb48bda2426"
+source = "git+https://github.com/lifk/rune?rev=c8dacb13b4a8a0983215a5f30e8292c23fda8973#c8dacb13b4a8a0983215a5f30e8292c23fda8973"
 dependencies = [
  "bytemuck",
  "fontique",
@@ -3341,7 +3341,7 @@ dependencies = [
 [[package]]
 name = "rune-tiny-skia-path"
 version = "0.11.4"
-source = "git+https://github.com/lifk/rune?rev=9c60c205bfee2d0ba9346f785126eeb48bda2426#9c60c205bfee2d0ba9346f785126eeb48bda2426"
+source = "git+https://github.com/lifk/rune?rev=c8dacb13b4a8a0983215a5f30e8292c23fda8973#c8dacb13b4a8a0983215a5f30e8292c23fda8973"
 dependencies = [
  "arrayref",
  "bytemuck",

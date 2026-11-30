@@ -62,4 +62,4 @@ debug = 1
 # the container's, so levelled items in a flat tree report their own level's setsize to Linux
 # AT-SPI. Rune's workspace patches its vendored copy; a downstream workspace must patch it too.
 [patch.crates-io]
-accesskit_atspi_common = { git = "https://github.com/lifk/rune", rev = "9c60c205bfee2d0ba9346f785126eeb48bda2426" }
+accesskit_atspi_common = { git = "https://github.com/lifk/rune", rev = "c8dacb13b4a8a0983215a5f30e8292c23fda8973" }
