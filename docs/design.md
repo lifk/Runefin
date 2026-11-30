@@ -467,8 +467,10 @@ focused card hands the window its drawn rect for as long as it holds focus: Rune
 stationary element only on its first draw, so a card that kept the handler would never report
 again and the halo would stay gone after a sideways step in a rail with nothing to scroll. Other
 controls take the pointer's `t.hover` wash. The live channel tiles in Home's On now rail are
-cards too, so they carry the wash and the halo. Focus reads like hover rather than a selection box. Return activation comes from `set_return_activates`, so a CEC
-remote's Select/OK reaches the same control. Desktop keeps its accent ring. The light theme uses a light text
+cards too, so they carry the wash and the halo. Focus reads like hover rather than a selection box. Return activation comes from
+`Cx::press_on_return`, which the view sets while Big Screen is on, so a CEC remote's Select/OK
+reaches the same control; the desk layout keeps Return for the window's default button. Desktop
+keeps its accent ring. The light theme uses a light text
 halo over artwork, and the selected nav pill uses dark text on the blue fill. D-pad and the left
 stick move focus (400 ms then 80 ms repeats), A is Space —
 activate a card, play/pause in the player — B and Back are Escape, Start is the context key (a

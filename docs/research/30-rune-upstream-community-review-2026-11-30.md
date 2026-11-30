@@ -1,8 +1,9 @@
 # Rune upstream and community review — 2026-11-30
 
-The Rune pin moves from `c2e2eb6c7` (2026-11-25) to `9c60c205b`: the merge of `upstream/dev`
-`45e23755` (532 commits, 2,488 files) plus one fork commit that re-applies the vendored-winit
-feature gate at upstream's new call sites. This pass reads the community's changes for design
+The Rune pin moves from `c2e2eb6c7` (2026-11-25) to `c8dacb13b`: the merge of `upstream/dev`
+`45e23755` (532 commits, 2,488 files) plus two fork commits — the vendored-winit feature gate
+re-applied at upstream's new call sites, and the global return-activates switch removed once
+`Cx::press_on_return` carried the TV opt-in. This pass reads the community's changes for design
 and interaction lessons as well as for APIs we can call; the last section maps them onto
 Runefin.
 
@@ -53,7 +54,7 @@ contributor branches carried on `upstream`, and the fetched `anomalyco/opencode-
 
 | Ours | Upstream | Decision |
 |---|---|---|
-| global `rune::set_return_activates` | `Cx::press_on_return()` (window-wide) + `El::press_on_return()` | Keep the global as the fork's fallback; Runefin still calls it. `Cx::press_on_return` is the better long-term shape and is mapped below. |
+| global `rune::set_return_activates` | `Cx::press_on_return()` (window-wide) + `El::press_on_return()` | Adopted: the view opts its tree in while `big_screen` is set, and the fork's global was removed (`c8dacb13`). |
 | `El::virtual_overdraw` | `El::virtual_overscan(overscan, edge)` | Already adopted in 0.4.2; unchanged. |
 | `Tx::set_fullscreen` | `Tx::set_full_screen` | Already adopted; unchanged. |
 
@@ -235,7 +236,7 @@ Patterns worth taking:
 | Area | Pattern | Where it lands |
 |---|---|---|
 | Library grid | `El::directional_focus` | `screens/library.rs` grid/list containers; replaces index maths in `tv_focus.rs` |
-| Return on TV | `Cx::press_on_return()` | `main.rs` TV entrypoint; keep the global as fallback until then |
+| Return on TV | `Cx::press_on_return()` | adopted in `view` while `big_screen`; the fork global is gone |
 | Rail | `El::current(Current::Page)` | active rail item, announced by AT-SPI |
 | Cards, OSD | `El::a11y_action` | "Play", "Add to queue", "Mark watched"; progress with `live_range_value` |
 | Exits | `Transition::fade_last(0.2)` | rail/dialog slide-outs that currently fade over their travel |
@@ -263,7 +264,7 @@ features, not app work.
   container (`virtual_selection_tests::cmd_a_and_select_all_text_over_55_virtual_rows_copy_every_row`).
   The third, the async font-fallback wake, is load-sensitive and passed on a rerun.
 - Pin: `crates/runefin/Cargo.toml` and the workspace `[patch.crates-io] accesskit_atspi_common`
-  both at `9c60c205b`.
+  both at `c8dacb13b`.
 - Runefin at the pin: `cargo check -p runefin --all-targets` clean, `scripts/check.sh` green
   (**508 app tests, 27 ignored**, clippy, guardrails, release build). No app code change was
   needed; the HDR path, design-height scale and injected keys keep their APIs.
