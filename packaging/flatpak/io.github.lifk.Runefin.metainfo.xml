@@ -50,6 +50,20 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.0" date="2026-12-01">
+      <description>
+        <p>
+          Moves to the 2026-11-30 Rune framework head (532 commits) with no app-level feature
+          changes. Text and hairlines land more precisely at the 4K TV's 1.5x scale, a paused
+          player and hidden windows release the layouts and buffers they no longer use, native
+          video surfaces skip unchanged uploads and batch their copies, and virtual rows inside a
+          kept region stay mounted across unrelated commits. The head also brings geometric arrow
+          focus, window-wide Return activation, custom accessibility actions and aria-current,
+          reduced transparency and motion-intent composites; Runefin keeps its current behaviour
+          until it adopts them. Everything from 0.4.3 carries over.
+        </p>
+      </description>
+    </release>
     <release version="0.4.3" date="2026-11-27">
       <description>
         <p>
