@@ -483,7 +483,7 @@ problem to decode rather than the network.
 - **HDR**: 4K 10-bit decode + tone-mapped SDR is the deliverable; HDR *output* waits on wgpu
   ([#10545](https://github.com/gfx-rs/wgpu/issues/10545)) and `wp_color_management_v1`. Samsung TV
   is the M5d case.
-- **Rune rev is pinned to a commit** of `runefin/player` (currently `5221a35d` on the fork; the
+- **Rune rev is pinned to a commit** of `runefin/player` (currently `9c60c205` on the fork; the
   app points at that same commit), never to a branch.
 - **Seerr is an optional companion**, not a second media server (SD10). It uses an admin API key
   in the 0600 config; with no URL/key the app is unchanged. S0 ships the crate and the Settings
