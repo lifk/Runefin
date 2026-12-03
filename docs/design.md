@@ -201,8 +201,9 @@ to the static stream and says so.
 one when the guide has it. Selecting a channel goes through
 `/LiveStreams/Open` and plays the tuner URL in the same in-app player; the OSD replaces the
 timeline and remaining time with a LIVE marker and the program name, and hides seek/skip. The
-screen has a Guide mode: one 15-minute-sliced timeline row per channel over three hours, with
-"Now / +30m / …" markers, the current program tinted, and pressing a row tuning that channel.
+screen has a Guide mode: one 15-minute-sliced timeline row per channel over three hours (queried
+with `minEndDate` + `maxStartDate` so programmes already on air are included), with "Now / +30m / …"
+markers, the current program tinted with a left accent bar, and pressing a row tuning that channel.
 Every stop, error and end path calls `/LiveStreams/Close`, and a channel never enters Continue
 Watching. In the player, `PgUp`/`PgDn` and the OSD's `⏮ CH` / `CH ⏭` change channel: the app
 stops and closes the current tuner first, then opens the next one when that close answers —

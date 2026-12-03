@@ -224,6 +224,12 @@ pub(super) fn home_rails_sheet(s: &State) -> El {
                         .on_press(|s: &mut State| s.close_home_rails()),
                 ),
         );
+    let panel = panel.transition(
+        rune::Transition::opacity()
+            .combined(rune::Transition::scale(0.97))
+            .combined(rune::Transition::offset(0.0, 8.0))
+            .springs(theme::motion::SHEET_PAIR),
+    );
     el().key("home-rails-layer")
         .absolute(0.0, 0.0)
         .w_full()
@@ -232,4 +238,49 @@ pub(super) fn home_rails_sheet(s: &State) -> El {
         .center()
         .on_press(|s: &mut State| s.close_home_rails())
         .child(el().on_press(|_: &mut State| {}).child(panel))
+}
+
+pub(super) fn settings_row(t: &rune::tok::Theme) -> El {
+    let big = theme::is_big_screen();
+    row()
+        .key("settings-home-rails-row")
+        .w_full()
+        .gap(16.0)
+        .items_center()
+        .child(
+            col()
+                .grow(1.0)
+                .gap(2.0)
+                .child(
+                    text("Home rails")
+                        .font(type_::label())
+                        .color(t.text_secondary),
+                )
+                .child(
+                    text("Choose up to four libraries for their own Recently added rail.")
+                        .font(type_::caption())
+                        .color(t.text_secondary.alpha(0.75)),
+                ),
+        )
+        .child(
+            el().key("settings-home-rails")
+                .role("button")
+                .label("Home rails")
+                .help("Choose which libraries get their own Home rail")
+                .h(if big { 40.0 } else { 32.0 })
+                .min_w(if big { 180.0 } else { 150.0 })
+                .px(14.0)
+                .radius(10.0)
+                .center()
+                .fill(t.bg)
+                .outline(1.0, 0.0, t.card_border)
+                .hover(t.hover)
+                .motion(theme::motion::CONTROL)
+                .focusable(true)
+                .focus_visual(2.0)
+                .press_scale(0.97)
+                .cursor(rune::Cursor::Pointer)
+                .child(text("Configure").font(type_::label()).color(t.text))
+                .on_press(|s: &mut State| s.open_home_rails()),
+        )
 }

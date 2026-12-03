@@ -5,7 +5,7 @@ use rune::tok;
 use crate::theme::FocusVisual;
 use crate::theme::SurfaceStyle;
 use crate::theme::{self, type_};
-use rune::{Color, El, col, el, row, text, text_input};
+use rune::{Color, El, col, el, icon, row, text, text_input};
 
 use crate::state::State;
 
@@ -138,66 +138,76 @@ fn modes_section(s: &State, t: &tok::Theme) -> El {
 /// The section list on the left. It replaces the horizontal index: one column names every
 /// section, and the right pane scrolls to it without losing the reader's place.
 fn settings_nav(t: &tok::Theme) -> El {
-    let rows = [
+    let rows: [(&str, &str, &str, &str, &'static rune::Icon); 10] = [
         (
             "Interface",
             "appearance",
             "settings-section-appearance",
             "setting-ui-mode-value",
+            &theme::icon::SLIDERS,
         ),
         (
             "Playback",
             "playback",
             "settings-section-playback",
             "setting-autoplay-value",
+            &theme::icon::PLAY,
         ),
         (
             "Subtitles",
             "subtitles",
             "settings-section-subtitles",
             "setting-subtitle-mode-value",
+            &theme::icon::LIST,
         ),
         (
             "Keyboard",
             "keyboard",
             "settings-section-keyboard",
             "setting-key-change-play-/-pause",
+            &theme::icon::GAMEPAD,
         ),
         (
             "Metadata",
             "metadata",
             "settings-section-metadata",
             "setting-omdb-key",
+            &theme::icon::FILM,
         ),
         (
             "Seerr",
             "seerr",
             "settings-section-seerr",
             "setting-seerr-url",
+            &theme::icon::COMPASS,
         ),
         (
             "Downloads",
             "downloads",
             "settings-section-downloads",
             "setting-downloads-path",
+            &theme::icon::DOWNLOAD,
         ),
         (
             "Storage",
             "storage",
             "settings-section-storage",
             "settings-clear-images",
+            &theme::icon::LAYERS,
         ),
         (
             "History",
             "history",
             "settings-section-history",
             "settings-history-export",
+            &theme::icon::RECORD,
         ),
         (
             "Account",
             "account",
             "settings-section-account",
             "settings-reset",
+            &theme::icon::HOME,
         ),
     ];
     let mut nav = col()
@@ -214,7 +224,7 @@ fn settings_nav(t: &tok::Theme) -> El {
                 .color(t.text_secondary)
                 .mb(8.0),
         );
-    for (label, id, target, first) in rows {
+    for (label, id, target, first, glyph) in rows {
         let key = format!("settings-nav-{id}");
         nav = nav.child(
             el().key(key)
@@ -231,7 +241,13 @@ fn settings_nav(t: &tok::Theme) -> El {
                 .focus_visual(2.0)
                 .press_scale(0.98)
                 .cursor(rune::Cursor::Pointer)
-                .child(text(label).font(type_::label()).color(t.text_secondary))
+                .child(
+                    row()
+                        .gap(10.0)
+                        .center_y()
+                        .child(icon(glyph, 15.0).color(t.text_secondary))
+                        .child(text(label).font(type_::label()).color(t.text_secondary)),
+                )
                 .on_press_tx(move |_s: &mut State, tx: &mut rune::Tx| {
                     tx.focus(first, true);
                     tx.scroll_center(target);
@@ -254,9 +270,15 @@ fn settings_nav(t: &tok::Theme) -> El {
             .press_scale(0.98)
             .cursor(rune::Cursor::Pointer)
             .child(
-                text("Home rails")
-                    .font(type_::label())
-                    .color(t.text_secondary),
+                row()
+                    .gap(10.0)
+                    .center_y()
+                    .child(icon(&theme::icon::LIBRARY, 15.0).color(t.text_secondary))
+                    .child(
+                        text("Home rails")
+                            .font(type_::label())
+                            .color(t.text_secondary),
+                    ),
             )
             .on_press(|s: &mut State| s.open_home_rails()),
     );
@@ -323,92 +345,9 @@ pub(super) fn settings_screen(s: &State) -> El {
                         })
                         .color(t.text),
                 )),
-        )
-        .child(
-            row()
-                .key("settings-home-rails-row")
-                .w_full()
-                .gap(6.0)
-                .child(
-                    el().key("settings-home-rails")
-                        .role("button")
-                        .label("Home rails")
-                        .help("Choose which libraries get their own Home rail")
-                        .h(30.0)
-                        .px(12.0)
-                        .radius(7.0)
-                        .center()
-                        .fill(t.bg)
-                        .outline(1.0, 0.0, t.card_border)
-                        .hover(t.hover)
-                        .motion(crate::theme::motion::CONTROL)
-                        .focusable(true)
-                        .focus_visual(2.0)
-                        .press_scale(0.96)
-                        .cursor(rune::Cursor::Pointer)
-                        .child(text("Home rails").font(type_::label()).color(t.text))
-                        .on_press(|s: &mut State| s.open_home_rails()),
-                )
-                .child(
-                    text("Choose up to four libraries for their own Recently added rail.")
-                        .font(type_::meta())
-                        .color(t.text_secondary),
-                ),
-        )
-        .child(
-            text("This install")
-                .key("settings-section-install")
-                .font(type_::section())
-                .color(t.text_secondary),
         );
     let query = s.settings_query.text.trim().to_ascii_lowercase();
     let shown = |label: &str| query.is_empty() || label.to_ascii_lowercase().contains(&query);
-    let mut install = col()
-        .w_full()
-        .padding(18.0)
-        .gap(14.0)
-        .fill(t.card)
-        .surface_sheen()
-        .radius(12.0)
-        .outline(1.0, 0.0, t.card_border)
-        .box_shadow(rune::Shadow {
-            y: 1.0,
-            blur: 0.0,
-            spread: 0.0,
-            color: Color::WHITE.alpha(0.05),
-            inset: true,
-            ..rune::Shadow::default()
-        })
-        .shadow(1.0, 2.0, t.shadow)
-        .shadow(6.0, 18.0, t.shadow_soft);
-    for (key, label, value) in [
-        ("setting-server", "Server", s.config.server_url.clone()),
-        ("setting-user", "Signed in as", s.config.user_name.clone()),
-        ("setting-device", "Device id", s.config.device_id.clone()),
-        (
-            "setting-version",
-            "Version",
-            env!("CARGO_PKG_VERSION").to_string(),
-        ),
-    ] {
-        if !shown(label) {
-            continue;
-        }
-        install = install.child(
-            row()
-                .key(key)
-                .w_full()
-                .gap(16.0)
-                .child(
-                    text(label)
-                        .font(type_::label())
-                        .color(t.text_secondary)
-                        .w(130.0),
-                )
-                .child(text(value).font(type_::body()).color(t.text)),
-        );
-    }
-    content = content.child(install);
 
     // Playback defaults: what the player does on its own before the viewer touches a menu.
     // They are written to the config on exit, with the subtitle size and delay.
@@ -734,10 +673,8 @@ pub(super) fn settings_screen(s: &State) -> El {
                 .press_scale(0.97)
                 .child(text(value).font(type_::label()).color(t.text))
                 .child(
-                    text("▾")
-                        .font(type_::caption())
-                        .color(t.text_secondary)
-                        .ml(8.0),
+                    el().ml(8.0)
+                        .child(icon(&theme::icon::CHEVRON_DOWN, 12.0).color(t.text_secondary)),
                 )
                 .cursor(rune::Cursor::Pointer)
                 .on_press(action)
@@ -775,6 +712,7 @@ pub(super) fn settings_screen(s: &State) -> El {
                 .padding(2.0),
         );
     }
+    appearance = appearance.child(super::home_rails::settings_row(&t));
     for (key, label, value, down, up, action) in [
         (
             "setting-subtitle-opacity",
@@ -1917,7 +1855,54 @@ pub(super) fn settings_screen(s: &State) -> El {
                 )
                 .cursor(rune::Cursor::Pointer)
                 .on_press_tx(|_s: &mut State, tx: &mut rune::Tx| tx.quit()),
-        );
+        )
+        .child(
+            text("This install")
+                .key("settings-section-install")
+                .font(type_::section())
+                .color(t.text_secondary)
+                .mt(8.0),
+        )
+        .child({
+            let mut install = col()
+                .w_full()
+                .padding(18.0)
+                .gap(14.0)
+                .fill(t.card)
+                .surface_sheen()
+                .inset_edge()
+                .radius(12.0)
+                .outline(1.0, 0.0, t.card_border)
+                .shadow(1.0, 2.0, t.shadow)
+                .shadow(6.0, 18.0, t.shadow_soft);
+            for (key, label, value) in [
+                ("setting-server", "Server", s.config.server_url.clone()),
+                ("setting-user", "Signed in as", s.config.user_name.clone()),
+                ("setting-device", "Device id", s.config.device_id.clone()),
+                (
+                    "setting-version",
+                    "Version",
+                    env!("CARGO_PKG_VERSION").to_string(),
+                ),
+            ] {
+                if shown(label) {
+                    install = install.child(
+                        row()
+                            .key(key)
+                            .w_full()
+                            .gap(16.0)
+                            .child(
+                                text(label)
+                                    .font(type_::label())
+                                    .color(t.text_secondary)
+                                    .w(130.0),
+                            )
+                            .child(text(value).font(type_::body()).color(t.text)),
+                    );
+                }
+            }
+            install
+        });
     if let Some(notice) = &s.image_notice {
         content = content.child(
             text(notice.clone())

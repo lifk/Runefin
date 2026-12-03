@@ -375,8 +375,24 @@ fn search_hints(s: &State, t: &tok::Theme) -> Option<El> {
     if s.search.query.text.trim().chars().count() < 2 || s.search.hints.is_empty() {
         return None;
     }
+    let mut seen = std::collections::HashSet::new();
     let mut chips = row().key("search-hints").w_full().gap(6.0).flex_wrap();
-    for hint in s.search.hints.iter().take(8) {
+    let mut shown = 0usize;
+    for hint in &s.search.hints {
+        if hint.kind.eq_ignore_ascii_case("episode") {
+            continue;
+        }
+        if !seen.insert((
+            hint.name.to_ascii_lowercase(),
+            hint.kind.to_ascii_lowercase(),
+        )) {
+            continue;
+        }
+        let index = shown;
+        shown += 1;
+        if shown > 8 {
+            break;
+        }
         let name = hint.name.clone();
         let label = if hint.kind.is_empty() {
             hint.name.clone()
@@ -384,9 +400,10 @@ fn search_hints(s: &State, t: &tok::Theme) -> Option<El> {
             format!("{} · {}", hint.name, hint.kind)
         };
         chips = chips.child(
-            el().key(format!("search-hint-{}", hint.name))
+            el().key(format!("search-hint-{index}-{}", hint.name))
                 .role("button")
                 .h(28.0)
+                .max_w(240.0)
                 .px(10.0)
                 .radius(14.0)
                 .center()
@@ -398,11 +415,16 @@ fn search_hints(s: &State, t: &tok::Theme) -> Option<El> {
                 .focus_visual(2.0)
                 .press_scale(0.97)
                 .cursor(rune::Cursor::Pointer)
-                .child(text(label).font(type_::caption()).color(t.text_secondary))
+                .child(
+                    text(label)
+                        .font(type_::caption())
+                        .color(t.text_secondary)
+                        .truncate(),
+                )
                 .on_press(move |s: &mut State| s.search_for(&name)),
         );
     }
-    Some(chips)
+    (shown > 0).then_some(chips)
 }
 
 fn rail(title: &str, key: &str, items: &[Item], s: &State, t: &tok::Theme) -> El {

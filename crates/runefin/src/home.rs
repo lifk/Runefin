@@ -398,6 +398,44 @@ pub(crate) fn days_from_iso_date(date: &str) -> Option<i64> {
     Some(era * 146_097 + day_of_era - 719_468)
 }
 
+pub fn focused_hero_item<'a>(
+    home: &'a HomeData,
+    focused_key: Option<&str>,
+    hidden: &std::collections::HashSet<String>,
+) -> Option<&'a Item> {
+    if let Some(key) = focused_key {
+        if let Some(id) = key.strip_prefix("rail-continue-watching-")
+            && let Some(item) = home
+                .resume
+                .iter()
+                .find(|i| i.id == id && !hidden.contains(&i.id))
+        {
+            return Some(item);
+        }
+        if let Some(id) = key.strip_prefix("rail-next-up-")
+            && let Some(item) = home.next_up.iter().find(|i| i.id == id)
+        {
+            return Some(item);
+        }
+        if let Some(id) = key.strip_prefix("rail-recent-played-")
+            && let Some(item) = home.recently_played.iter().find(|i| i.id == id)
+        {
+            return Some(item);
+        }
+        if let Some(rest) = key.strip_prefix("rail-recent-")
+            && let Some((_, id)) = rest.split_once('-')
+            && let Some(item) = home
+                .latest
+                .iter()
+                .flat_map(|r| r.items.iter())
+                .find(|i| i.id == id)
+        {
+            return Some(item);
+        }
+    }
+    home.resume.iter().find(|item| !hidden.contains(&item.id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

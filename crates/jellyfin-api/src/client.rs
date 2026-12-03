@@ -771,7 +771,7 @@ impl Client {
     /// which keeps a guide view from firing a call per channel.
     pub fn live_guide(&self, channel_ids: &[String], start: i64, end: i64) -> Result<Vec<Item>> {
         let path = format!(
-            "/LiveTv/Programs?userId={}&channelIds={}&minStartDate={}&maxStartDate={}&limit=500&sortBy=StartDate&fields=Overview",
+            "/LiveTv/Programs?userId={}&channelIds={}&minEndDate={}&maxStartDate={}&limit=500&sortBy=StartDate&fields=Overview",
             urlencode(self.user()?),
             urlencode(&channel_ids.join(",")),
             urlencode(&iso_from_seconds(start)),

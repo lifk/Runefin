@@ -164,21 +164,27 @@ pub(super) fn live_tv_screen(s: &State) -> El {
 }
 
 fn channel_row(s: &State, channel: &jellyfin_api::Item, t: &tok::Theme) -> El {
+    let (wash_top, wash_bottom) = theme::palette(&channel.id);
     let image = s
         .image_key(channel)
         .and_then(|key| super::poster_layers(s, &key, SurfaceFit::Fit))
         .unwrap_or_else(|| {
-            el().w_full().h_full().center().child(
-                text(
-                    channel
-                        .name
-                        .chars()
-                        .next()
-                        .map_or_else(|| "?".to_string(), |c| c.to_uppercase().to_string()),
+            el().w_full()
+                .h_full()
+                .linear_gradient(std::f32::consts::PI, [(0.0, wash_top), (1.0, wash_bottom)])
+                .inset_edge()
+                .center()
+                .child(
+                    text(
+                        channel
+                            .name
+                            .chars()
+                            .next()
+                            .map_or_else(|| "?".to_string(), |c| c.to_uppercase().to_string()),
+                    )
+                    .font(type_::section())
+                    .color(t.text),
                 )
-                .font(type_::section())
-                .color(t.text_secondary),
-            )
         });
     let number = channel
         .channel_number
@@ -378,6 +384,11 @@ fn channel_row(s: &State, channel: &jellyfin_api::Item, t: &tok::Theme) -> El {
         .child(
             el().key(format!("live-favorite-{}", channel.id))
                 .role("button")
+                .label(if s.live.favorites.contains(&channel.id) {
+                    "Remove favourite channel"
+                } else {
+                    "Favourite channel"
+                })
                 .w(30.0)
                 .h(30.0)
                 .radius(15.0)
@@ -394,13 +405,19 @@ fn channel_row(s: &State, channel: &jellyfin_api::Item, t: &tok::Theme) -> El {
                 .press_scale(0.94)
                 .cursor(rune::Cursor::Pointer)
                 .child(
-                    text(if s.live.favorites.contains(&channel.id) {
-                        "★"
+                    icon(
+                        if s.live.favorites.contains(&channel.id) {
+                            &theme::icon::STAR_FILLED
+                        } else {
+                            &theme::icon::STAR
+                        },
+                        15.0,
+                    )
+                    .color(if s.live.favorites.contains(&channel.id) {
+                        theme::accent()
                     } else {
-                        "☆"
-                    })
-                    .font(type_::label())
-                    .color(t.text),
+                        t.text_secondary
+                    }),
                 )
                 .on_press({
                     let id = channel.id.clone();
@@ -630,22 +647,37 @@ fn live_preview(s: &State, t: &tok::Theme) -> Option<El> {
     } else {
         ("No programme information".to_string(), None, None)
     };
+    let (wash_top, wash_bottom) = theme::palette(&channel.id);
     let image = s
         .image_key(channel)
         .and_then(|key| super::poster_layers(s, &key, SurfaceFit::Fit))
         .unwrap_or_else(|| {
-            el().w_full().h_full().center().child(
-                text(
-                    channel
-                        .name
-                        .chars()
-                        .next()
-                        .map_or_else(|| "?".to_string(), |c| c.to_uppercase().to_string()),
+            el().w_full()
+                .h_full()
+                .linear_gradient(std::f32::consts::PI, [(0.0, wash_top), (1.0, wash_bottom)])
+                .inset_edge()
+                .center()
+                .child(
+                    text(
+                        channel
+                            .name
+                            .chars()
+                            .next()
+                            .map_or_else(|| "?".to_string(), |c| c.to_uppercase().to_string()),
+                    )
+                    .font(type_::section())
+                    .color(t.text),
                 )
-                .font(type_::section())
-                .color(t.text_secondary),
-            )
         });
+    let preview_now = now_seconds();
+    let preview_live = start_date
+        .as_deref()
+        .and_then(jellyfin_api::iso_seconds)
+        .is_some_and(|start| start <= preview_now)
+        && end_date
+            .as_deref()
+            .and_then(jellyfin_api::iso_seconds)
+            .is_some_and(|end| preview_now < end);
     let play = channel.clone();
     Some(
         row()
@@ -655,6 +687,8 @@ fn live_preview(s: &State, t: &tok::Theme) -> Option<El> {
             .radius(10.0)
             .clip_rounded(10.0)
             .fill(t.card)
+            .surface_sheen()
+            .inset_edge()
             .outline(1.0, 0.0, t.card_border)
             .padding(10.0)
             .gap(14.0)
@@ -673,13 +707,23 @@ fn live_preview(s: &State, t: &tok::Theme) -> Option<El> {
                     .min_w(0.0)
                     .gap(4.0)
                     .child(
-                        text(format!(
-                            "{} · {}",
-                            channel.name,
-                            channel.channel_number.clone().unwrap_or_else(|| "—".into())
-                        ))
-                        .font(type_::caption())
-                        .color(t.text_secondary),
+                        row()
+                            .gap(8.0)
+                            .items_center()
+                            .child(if preview_live {
+                                theme::status::pill("● LIVE", theme::status::danger())
+                            } else {
+                                theme::status::pill("UP NEXT", theme::status::info())
+                            })
+                            .child(
+                                text(format!(
+                                    "{} · {}",
+                                    channel.name,
+                                    channel.channel_number.clone().unwrap_or_else(|| "—".into())
+                                ))
+                                .font(type_::caption())
+                                .color(t.text_secondary),
+                            ),
                     )
                     .child(
                         text(program_name)
@@ -749,11 +793,9 @@ fn spans<'a>(programs: &'a [Item], now: i64, slice_seconds: i64) -> Vec<Span<'a>
             };
             start <= middle && middle < end
         });
-        let same = spans
-            .last()
-            .and_then(|span| span.program)
-            .map(|last| last.id.as_str())
-            == program.map(|program| program.id.as_str());
+        let same = spans.last().is_some_and(|last| {
+            last.program.map(|p| p.id.as_str()) == program.map(|p| p.id.as_str())
+        });
         if same {
             if let Some(last) = spans.last_mut() {
                 last.slices += 1;
@@ -825,16 +867,26 @@ fn guide_row(s: &State, channel: &Item, now: i64, slice_seconds: i64, t: &tok::T
         let weight = span.slices as f32;
         let block = match span.program {
             Some(program) => {
-                let current = program
+                let start_s = program
                     .start_date
                     .as_deref()
-                    .and_then(jellyfin_api::iso_seconds)
-                    .is_some_and(|start| start <= now)
-                    && program
-                        .end_date
-                        .as_deref()
-                        .and_then(jellyfin_api::iso_seconds)
-                        .is_some_and(|end| now < end);
+                    .and_then(jellyfin_api::iso_seconds);
+                let end_s = program
+                    .end_date
+                    .as_deref()
+                    .and_then(jellyfin_api::iso_seconds);
+                let current =
+                    start_s.is_some_and(|start| start <= now) && end_s.is_some_and(|end| now < end);
+                let progress = current
+                    .then(|| start_s.zip(end_s))
+                    .flatten()
+                    .and_then(|(s, e)| {
+                        (e > s).then_some(((now - s) as f32 / (e - s) as f32).clamp(0.0, 1.0))
+                    });
+                let time_range = (span.slices >= 2)
+                    .then(|| start_s.zip(end_s))
+                    .flatten()
+                    .map(|(s, e)| format!("{} – {}", clock(s), clock(e)));
                 let block_key = format!("live-guide-{}-{}", channel.id, program.id);
                 let program_name = program.name.clone();
                 let play = channel.clone();
@@ -844,8 +896,9 @@ fn guide_row(s: &State, channel: &Item, now: i64, slice_seconds: i64, t: &tok::T
                     .grow(weight)
                     .min_w(0.0)
                     .h(58.0)
-                    .px(7.0)
+                    .px(10.0)
                     .radius(6.0)
+                    .clip_rounded(6.0)
                     .fill(if current {
                         crate::theme::accent().alpha(0.20)
                     } else {
@@ -867,12 +920,39 @@ fn guide_row(s: &State, channel: &Item, now: i64, slice_seconds: i64, t: &tok::T
                     .press_scale(0.995)
                     .cursor(rune::Cursor::Pointer)
                     .on_press(move |s: &mut State| s.play_live_channel(play.clone()))
+                    .children(current.then(|| {
+                        el().absolute(0.0, 6.0)
+                            .w(2.5)
+                            .h(46.0)
+                            .radius(1.5)
+                            .fill(crate::theme::accent())
+                    }))
+                    .children(progress.map(|p| {
+                        el().absolute(0.0, 55.5)
+                            .w_full()
+                            .h(2.5)
+                            .fill(Color::WHITE.alpha(0.10))
+                            .child(el().w_frac(p.max(0.02)).h(2.5).fill(crate::theme::accent()))
+                    }))
                     .child(
-                        text(program_name)
-                            .font(type_::caption())
-                            .color(t.text)
-                            .max_lines(2)
-                            .truncate(),
+                        col()
+                            .w_full()
+                            .h_full()
+                            .justify_center()
+                            .gap(2.0)
+                            .child(
+                                text(program_name)
+                                    .font(type_::caption())
+                                    .color(t.text)
+                                    .max_lines(if time_range.is_some() { 1 } else { 2 })
+                                    .truncate(),
+                            )
+                            .children(time_range.map(|range| {
+                                text(range)
+                                    .font(type_::caption())
+                                    .color(t.text_secondary.alpha(0.78))
+                                    .truncate()
+                            })),
                     )
             }
             None => el()
@@ -924,4 +1004,29 @@ fn guide_row(s: &State, channel: &Item, now: i64, slice_seconds: i64, t: &tok::T
                 ),
         )
         .child(timeline)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn future_program_does_not_stretch_to_now_when_current_missing() {
+        let now = 1_700_000_000i64;
+        let slice_seconds = 15 * 60;
+        let future = Item {
+            id: "future-1".into(),
+            name: "F1 Classic Races".into(),
+            start_date: Some(jellyfin_api::iso_from_seconds(now + 105 * 60)),
+            end_date: Some(jellyfin_api::iso_from_seconds(now + 200 * 60)),
+            ..Item::default()
+        };
+        let items = [future];
+        let result = spans(&items, now, slice_seconds);
+        assert_eq!(result.len(), 2);
+        assert!(result[0].program.is_none());
+        assert_eq!(result[0].slices, 7);
+        assert_eq!(result[1].program.map(|p| p.id.as_str()), Some("future-1"));
+        assert_eq!(result[1].slices, 5);
+    }
 }

@@ -4,6 +4,7 @@
 //! A Recent row keeps the three last opened on the first screen; the All grid is six columns.
 
 use crate::theme::FocusVisual;
+use crate::theme::SurfaceStyle;
 use crate::theme::{self, type_};
 use jellyfin_api::LibraryView;
 use rune::{Color, El, ScrollSpec, col, el, icon, row, text, text_input};
@@ -247,20 +248,16 @@ fn tile(
     let name = library.name.clone();
     let kind = library.collection_type.clone();
     let is_live = kind.as_deref() == Some("livetv");
-    let glyph = match kind.as_deref() {
-        Some("movies") => &theme::icon::FILM,
-        Some("tvshows") => &theme::icon::TV,
-        Some("boxsets") => &theme::icon::LAYERS,
-        Some("livetv") => &theme::icon::ANTENNA,
-        Some("playlists") => &theme::icon::LIST,
-        _ if library.name.to_ascii_lowercase().contains("record") => &theme::icon::RECORD,
-        _ => &theme::icon::LIBRARY,
-    };
+    let glyph = theme::library_icon(kind.as_deref(), &library.name);
     let selected = matches!(&s.route, Route::Library { id } if id == &library.id)
         || (is_live && matches!(s.route, Route::LiveTv));
     let tile_key = format!("{prefix}-{}", library.id);
     let focused = s.focused_key.as_deref() == Some(tile_key.as_str());
     let image_key = s.library_image_key(library);
+    let art = super::poster_layers(s, &image_key, rune::SurfaceFit::Fill);
+    let (wash_top, wash_bottom) = theme::palette(&library.id);
+    let badge_size = if large { 34.0 } else { 26.0 };
+    let footer_h = if large { 54.0 } else { 32.0 };
     el().key(tile_key)
         .role("button")
         .label(format!("{} library", library.name))
@@ -270,20 +267,24 @@ fn tile(
         .radius(10.0)
         .clip_rounded(10.0)
         .fill(t.card)
-        .gradient(t.card, t.bg)
-        .children(
-            super::poster_layers(s, &image_key, rune::SurfaceFit::Fill).map(|image| {
-                el().absolute(0.0, 0.0)
-                    .w_full()
-                    .h_full()
-                    .opacity(0.72)
-                    .child(image)
-            }),
-        )
+        .linear_gradient(std::f32::consts::PI, [(0.0, wash_top), (1.0, wash_bottom)])
+        .surface_sheen()
+        .inset_edge()
+        .children(art.map(|image| {
+            el().absolute(0.0, 0.0)
+                .w_full()
+                .h(height - footer_h)
+                .opacity(0.84)
+                .child(image)
+        }))
         .outline(
-            if selected { 1.0 } else { 0.0 },
+            1.0,
             0.0,
-            Color::WHITE.alpha(0.14),
+            if selected {
+                Color::WHITE.alpha(0.22)
+            } else {
+                Color::WHITE.alpha(0.08)
+            },
         )
         .hover(t.hover)
         .scale(if focused { 1.03 } else { 1.0 })
@@ -293,18 +294,27 @@ fn tile(
         .press_scale(0.98)
         .cursor(rune::Cursor::Pointer)
         .child(
-            el().absolute(18.0, 14.0)
-                .w(if large { 34.0 } else { 24.0 })
-                .h(if large { 34.0 } else { 24.0 })
+            el().absolute(12.0, 10.0)
+                .w(badge_size)
+                .h(badge_size)
+                .radius(badge_size * 0.5)
+                .center()
+                .fill(Color::BLACK.alpha(0.48))
+                .outline(1.0, 0.0, Color::WHITE.alpha(0.14))
                 .child(
-                    icon(glyph, if large { 30.0 } else { 21.0 }).color(Color::WHITE.alpha(0.72)),
+                    icon(glyph, if large { 18.0 } else { 14.0 }).color(Color::WHITE.alpha(0.88)),
                 ),
         )
         .child(
             col()
-                .absolute(16.0, height - if large { 58.0 } else { 42.0 })
-                .w(width - 30.0)
-                .gap(2.0)
+                .absolute(0.0, height - footer_h)
+                .w(width)
+                .h(footer_h)
+                .px(12.0)
+                .justify_center()
+                .fill(t.card.alpha(0.92))
+                .outline(1.0, 0.0, Color::WHITE.alpha(0.06))
+                .gap(1.0)
                 .child(
                     text(library.name.clone())
                         .font(if large {
@@ -316,7 +326,7 @@ fn tile(
                         .max_lines(1),
                 )
                 .children(large.then(|| {
-                    text(kind.clone().unwrap_or_else(|| "Library".into()))
+                    text(theme::collection_type_label(kind.as_deref()))
                         .font(type_::caption())
                         .color(t.text_secondary)
                 })),

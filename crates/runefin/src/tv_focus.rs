@@ -500,7 +500,6 @@ fn settings_zones(s: &State) -> Vec<Zone> {
     }
     let rest: Vec<(&[&str], usize)> = vec![
         (&["settings-search"], 0),
-        (&["settings-home-rails"], 10),
         (&["setting-ui-mode-value"], 0),
         (&["setting-keyboard-value"], 0),
         (&["setting-high-contrast-value"], 0),
@@ -509,6 +508,7 @@ fn settings_zones(s: &State) -> Vec<Zone> {
         (&["setting-home-hero-value"], 0),
         (&["setting-hover-preview-value"], 0),
         (&["setting-reduce-motion-value"], 0),
+        (&["settings-home-rails"], 0),
         (&["setting-autoplay-value"], 1),
         (&["setting-seek-step-value"], 1),
         (&["setting-skip-segments-value"], 1),

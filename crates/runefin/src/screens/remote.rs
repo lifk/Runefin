@@ -104,23 +104,36 @@ pub(super) fn remote_screen(s: &State) -> El {
 }
 
 fn session_row(session: &SessionInfo, t: &tok::Theme) -> El {
+    let active = session.now_playing_item.is_some();
+    let device = theme::clean_device_name(&session.device_name);
     let title = session
         .now_playing_item
         .as_ref()
-        .map_or_else(|| "Idle".to_string(), |item| item.name.clone());
-    let meta = format!(
-        "{} · {} · {}",
-        session.device_name, session.client, session.user_name
-    );
-    let position = session
-        .play_state
-        .as_ref()
-        .map(|state| format_time(state.position_ticks / 10_000))
-        .unwrap_or_else(|| "—".into());
+        .map_or_else(|| device.clone(), |item| item.name.clone());
+    let meta = if active {
+        format!("{device} · {} · {}", session.client, session.user_name)
+    } else {
+        format!("{} · {}", session.client, session.user_name)
+    };
+    let position = if active {
+        session
+            .play_state
+            .as_ref()
+            .map(|state| format_time(state.position_ticks / 10_000))
+    } else {
+        None
+    };
     let paused = session
         .play_state
         .as_ref()
         .is_some_and(|state| state.is_paused);
+    let badge = if !active {
+        theme::status::pill("Idle", theme::status::neutral())
+    } else if paused {
+        theme::status::pill("Paused", theme::status::warning())
+    } else {
+        theme::status::pill("Playing", theme::status::success())
+    };
     let id = session.id.clone();
     let toggle_id = id.clone();
     let stop_id = id.clone();
@@ -251,24 +264,38 @@ fn session_row(session: &SessionInfo, t: &tok::Theme) -> El {
         .fill(t.card)
         .surface_sheen()
         .inset_edge()
-        .outline(1.0, 0.0, t.card_border)
+        .outline(
+            1.0,
+            0.0,
+            if active {
+                theme::accent().alpha(0.35)
+            } else {
+                t.card_border
+            },
+        )
         .shadow(1.0, 2.0, t.shadow)
         .shadow(6.0, 18.0, t.shadow_soft)
         .child(
             col()
                 .grow(1.0)
                 .gap(4.0)
-                .child(text(title).font(type_::title()).color(t.text))
+                .child(
+                    row()
+                        .gap(8.0)
+                        .items_center()
+                        .child(text(title).font(type_::title()).color(t.text).truncate())
+                        .child(badge),
+                )
                 .child(
                     text(meta)
                         .font(type_::mono_caption())
                         .color(t.text_secondary),
                 ),
         )
-        .child(
-            text(position)
+        .children(position.map(|pos| {
+            text(pos)
                 .font(type_::mono_caption())
-                .color(t.text_secondary),
-        )
+                .color(t.text_secondary)
+        }))
         .child(controls)
 }

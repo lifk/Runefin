@@ -312,13 +312,26 @@ impl SurfaceStyle for El {
 /// rail's viewport.
 pub fn focus_glow(rect: [f32; 4]) -> El {
     let (x, y, w, h) = (rect[0], rect[1], rect[2], rect[3]);
-    el().key("focus-glow")
+    let mut glow = el()
+        .key("focus-glow")
         .absolute(x - 2.0, y - 2.0)
         .w(w + 4.0)
         .h(h + 4.0)
         .radius(12.0)
         .border(focus_width(), ring())
-        .no_focus_ring()
+        .motion(motion::HOVER)
+        .no_focus_ring();
+    if !is_light() {
+        glow = glow.box_shadow(Shadow {
+            y: 0.0,
+            blur: 18.0,
+            spread: 0.0,
+            color: ring().alpha(0.18),
+            inset: false,
+            ..Shadow::default()
+        });
+    }
+    glow
 }
 
 /// Give a big-screen control the pointer's neutral wash while it holds keyboard focus. Return
@@ -610,6 +623,177 @@ pub mod elevation {
             .outline(1.0, 0.0, Color::WHITE.alpha(0.12));
         floating(el)
     }
+
+    /// A compact frosted glass pill for hero/detail overlays (1–2 per screen max).
+    pub fn frosted_pill(el: El, t: &Theme) -> El {
+        let base = if super::is_light() {
+            t.card.alpha(0.82)
+        } else {
+            Color::WHITE.alpha(0.11)
+        };
+        let border = if super::is_light() {
+            Color::BLACK.alpha(0.12)
+        } else {
+            Color::WHITE.alpha(0.18)
+        };
+        el.backdrop_blur(12.0)
+            .fill(base)
+            .gradient(Color::WHITE.alpha(0.05), Color::TRANSPARENT)
+            .outline(1.0, 0.0, border)
+    }
+}
+
+/// Human-readable label for a Jellyfin library `collectionType`.
+pub fn collection_type_label(kind: Option<&str>) -> &'static str {
+    match kind {
+        Some("movies") => "Movies",
+        Some("tvshows") => "TV Shows",
+        Some("boxsets") => "Collections",
+        Some("livetv") => "Live TV",
+        Some("playlists") => "Playlists",
+        Some("music") => "Music",
+        Some("homevideos") => "Home Videos",
+        _ => "Library",
+    }
+}
+
+/// Normalise URL-encoded device names returned by Jellyfin `/Sessions` (e.g. `HONOR+Magic+V5`).
+pub fn clean_device_name(raw: &str) -> String {
+    raw.replace("%20", " ")
+        .replace('+', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// An uppercase tracked kicker pill with an accent dot, for hero billboards.
+pub fn kicker_pill(label: &str, t: &Theme) -> El {
+    rune::row()
+        .h(22.0)
+        .px(9.0)
+        .radius(11.0)
+        .gap(6.0)
+        .center_y()
+        .fill(Color::BLACK.alpha(0.42))
+        .outline(1.0, 0.0, Color::WHITE.alpha(0.14))
+        .child(el().w(6.0).h(6.0).radius(3.0).fill(accent()))
+        .child(
+            text(label.to_uppercase())
+                .font(type_::kicker())
+                .color(t.text),
+        )
+}
+
+/// A rounded accent progress bar over a translucent track.
+pub fn progress_bar(width: f32, height: f32, watched: f32) -> El {
+    let r = height * 0.5;
+    rune::row()
+        .w(width)
+        .h(height)
+        .radius(r)
+        .clip_rounded(r)
+        .fill(Color::WHITE.alpha(0.18))
+        .child(
+            el().w((width * watched).max(height))
+                .h(height)
+                .radius(r)
+                .fill(accent())
+                .motion(motion::PROGRESS),
+        )
+}
+
+/// Active left-edge accent bar for the selected navigation rail item.
+pub fn rail_indicator(expanded: bool) -> El {
+    el().absolute(0.0, if expanded { 10.0 } else { 12.0 })
+        .w(3.0)
+        .h(20.0)
+        .radius(1.5)
+        .fill(accent())
+}
+
+/// Media-specific icon for a Jellyfin library by `collectionType` and name.
+pub fn library_icon(kind: Option<&str>, name: &str) -> &'static rune::Icon {
+    match kind {
+        Some("movies") => &icon::FILM,
+        Some("tvshows") => &icon::TV,
+        Some("boxsets") => &icon::LAYERS,
+        Some("livetv") => &icon::ANTENNA,
+        Some("playlists") => &icon::LIST,
+        _ if name.to_ascii_lowercase().contains("record") => &icon::RECORD,
+        _ => &icon::LIBRARY,
+    }
+}
+
+/// A unified segmented-control capsule for sort/view toggles.
+pub fn segmented_group(children: impl IntoIterator<Item = El>, t: &Theme) -> El {
+    rune::row()
+        .radius(10.0)
+        .padding(3.0)
+        .gap(2.0)
+        .center_y()
+        .fill(t.card)
+        .outline(1.0, 0.0, t.card_border)
+        .children(children)
+}
+
+/// Shared styling for segmented and toolbar pill buttons.
+pub fn pill_button_el(key: &str, label: &str, selected: bool, grouped: bool, t: &Theme) -> El {
+    el().key(key)
+        .role("button")
+        .h(if grouped { 26.0 } else { 30.0 })
+        .px(10.0)
+        .radius(if grouped { 7.0 } else { 8.0 })
+        .center()
+        .fill(if selected {
+            accent()
+        } else if grouped {
+            Color::TRANSPARENT
+        } else {
+            Color::WHITE.alpha(0.05)
+        })
+        .hover(t.hover)
+        .motion(motion::CONTROL)
+        .focusable(true)
+        .focus_visual(2.0)
+        .press_scale(0.96)
+        .cursor(rune::Cursor::Pointer)
+        .child(
+            text(label.to_owned())
+                .font(type_::label())
+                .color(if selected {
+                    t.bg
+                } else if grouped {
+                    t.text_secondary
+                } else {
+                    t.text
+                }),
+        )
+}
+
+/// Primary hero play/resume label with vector play icon.
+pub fn hero_play_button(key: &str, label: &str, t: &Theme) -> El {
+    el().key(key)
+        .role("button")
+        .label(label.to_owned())
+        .h(38.0)
+        .px(18.0)
+        .radius(8.0)
+        .center()
+        .fill(t.text)
+        .shadow(0.0, 6.0, Color::BLACK.alpha(0.35))
+        .hover(t.hover)
+        .motion(motion::CONTROL)
+        .focusable(true)
+        .focus_on_light()
+        .press_scale(0.97)
+        .cursor(rune::Cursor::Pointer)
+        .child(
+            rune::row()
+                .gap(6.0)
+                .center_y()
+                .child(rune::icon(&icon::PLAY, 13.0).color(t.bg))
+                .child(text(label.to_owned()).font(type_::label()).color(t.bg)),
+        )
 }
 
 /// State is not accent: availability and request statuses get their own inks, so a blue chip
@@ -824,6 +1008,46 @@ pub mod icon {
         name: "runefin-bell",
         view: 20.0,
         body: r#"<path d="M10 3.6a4 4 0 0 1 4 4v2.3l1.5 2.6H4.5L6 9.9V7.6a4 4 0 0 1 4-4zM8.4 15a1.6 1.6 0 0 0 3.2 0" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/>"#,
+    };
+    pub static ARROW_LEFT: Icon = Icon {
+        name: "runefin-arrow-left",
+        view: 20.0,
+        body: r#"<path d="M15.5 10H5M9.5 5.5L5 10l4.5 4.5" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    };
+    pub static CHECK: Icon = Icon {
+        name: "runefin-check",
+        view: 20.0,
+        body: r#"<path d="M4.5 10.5l3.8 3.8L15.8 6" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    };
+    pub static RESTART: Icon = Icon {
+        name: "runefin-restart",
+        view: 20.0,
+        body: r#"<path d="M4.5 9.5a5.8 5.8 0 1 1 1.4 4.2" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/><path d="M4.5 5.5v4h4" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    };
+    pub static STAR: Icon = Icon {
+        name: "runefin-star",
+        view: 20.0,
+        body: r#"<path d="M10 3.2l2.1 4.3 4.7.7-3.4 3.3.8 4.7-4.2-2.2-4.2 2.2.8-4.7-3.4-3.3 4.7-.7z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/>"#,
+    };
+    pub static STAR_FILLED: Icon = Icon {
+        name: "runefin-star-filled",
+        view: 20.0,
+        body: r#"<path d="M10 3.2l2.1 4.3 4.7.7-3.4 3.3.8 4.7-4.2-2.2-4.2 2.2.8-4.7-3.4-3.3 4.7-.7z" fill="currentColor"/>"#,
+    };
+    pub static HEART_FILLED: Icon = Icon {
+        name: "runefin-heart-filled",
+        view: 20.0,
+        body: r#"<path d="M10 16.5S3.5 12.7 3.5 7.9A3.4 3.4 0 0 1 10 6a3.4 3.4 0 0 1 6.5 1.9c0 4.8-6.5 8.6-6.5 8.6z" fill="currentColor"/>"#,
+    };
+    pub static CHEVRON_DOWN: Icon = Icon {
+        name: "runefin-chevron-down",
+        view: 20.0,
+        body: r#"<path d="M5.5 7.5l4.5 5 4.5-5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    };
+    pub static SLIDERS: Icon = Icon {
+        name: "runefin-sliders",
+        view: 20.0,
+        body: r#"<path d="M3.5 6h13M3.5 14h13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="7.5" cy="6" r="2" fill="currentColor"/><circle cx="12.5" cy="14" r="2" fill="currentColor"/>"#,
     };
 }
 

@@ -298,6 +298,7 @@ fn mini_player(s: &State) -> El {
         .gap(14.0)
         .items_center()
         .fill(t.card)
+        .inset_edge()
         .outline(1.0, 0.0, t.card_border)
         .shadow(0.0, 18.0, t.shadow_soft)
         .child(
@@ -776,6 +777,7 @@ fn quick_card(quick: &crate::state::QuickLogin, t: &tok::Theme) -> El {
         .gap(10.0)
         .radius(12.0)
         .fill(t.card)
+        .inset_edge()
         .outline(1.0, 0.0, t.card_border)
         .child(text("Quick Connect").font(type_::section()).color(t.text))
         .child(
@@ -1235,9 +1237,10 @@ fn nav_rail(s: &State, t: &tok::Theme, expanded: bool) -> El {
         .absolute(0.0, 0.0)
         .w(width)
         .h_full()
-        .fill(t.bg)
-        .gradient(t.card, t.bg)
-        .outline(1.0, 0.0, t.separator)
+        .backdrop_blur(18.0)
+        .fill(t.bg.alpha(0.78))
+        .surface_sheen()
+        .outline(1.0, 0.0, Color::WHITE.alpha(0.08))
         .motion(theme::motion::RAIL)
         .child(list)
 }
@@ -1274,7 +1277,7 @@ fn rail_item(
         .outline(
             if selected { 1.0 } else { 0.0 },
             0.0,
-            Color::WHITE.alpha(0.12),
+            Color::WHITE.alpha(0.14),
         )
         .hover(t.hover)
         .motion(theme::motion::HOVER)
@@ -1285,6 +1288,7 @@ fn rail_item(
         .cursor(rune::Cursor::Pointer)
         .label(label.to_string())
         .help(label.to_string())
+        .children(selected.then(|| theme::rail_indicator(expanded)))
         .child(icon(glyph, 19.0).color(if selected { t.text } else { t.text_secondary }))
         .on_press(move |s: &mut State| on(s));
     if expanded {
@@ -1468,13 +1472,16 @@ fn home_hero(s: &State, t: &tok::Theme) -> Option<El> {
         }
         None => crate::home::resume_subtitle(item),
     };
+    let in_resume = s.home_data.resume.iter().any(|r| r.id == item.id);
     let series =
         item.kind.eq_ignore_ascii_case("episode") || item.kind.eq_ignore_ascii_case("series");
-    let kicker = if series {
-        "Continue watching · Series"
-    } else {
-        "Continue watching · Film"
+    let kicker = match (in_resume, series) {
+        (true, true) => "Continue watching · Series",
+        (true, false) => "Continue watching · Film",
+        (false, true) => "Recently added · Series",
+        (false, false) => "Recently added · Film",
     };
+    let cta_label = if in_resume { "Resume" } else { "Play" };
     let mut facts = Vec::new();
     if let Some(year) = item.production_year {
         facts.push(year.to_string());
@@ -1488,11 +1495,11 @@ fn home_hero(s: &State, t: &tok::Theme) -> Option<El> {
     let play = item.clone();
     let detail = id.clone();
     let height = (s.window_size.1 * 0.5).clamp(300.0, 560.0);
+    let watched = crate::home::progress(item);
     Some(
         el().key("home-hero")
             .w_full()
             .h(height)
-            .clip_rounded(0.0)
             .child(
                 el().absolute(0.0, 0.0)
                     .w_full()
@@ -1519,14 +1526,11 @@ fn home_hero(s: &State, t: &tok::Theme) -> Option<El> {
             ))
             .child(
                 col()
-                    .absolute(theme::gutter(), height - 164.0)
+                    .absolute(theme::gutter(), height - 176.0)
                     .w(560.0)
+                    .items_start()
                     .gap(8.0)
-                    .child(
-                        text(kicker.to_uppercase())
-                            .font(type_::kicker())
-                            .color(t.text_secondary),
-                    )
+                    .child(theme::kicker_pill(kicker, t))
                     .child(
                         theme::readable_text(title.clone(), hero_style(), t.text)
                             .key("home-hero-title"),
@@ -1535,29 +1539,16 @@ fn home_hero(s: &State, t: &tok::Theme) -> Option<El> {
                         theme::readable_text(meta, type_::meta(), t.text_secondary)
                             .key("home-hero-subtitle"),
                     )
+                    .children((watched > 0.0).then(|| theme::progress_bar(220.0, 4.0, watched)))
                     .child(
                         row()
                             .gap(9.0)
                             .mt(6.0)
                             .child(
-                                el().key("home-hero-play")
-                                    .role("button")
-                                    .label("Resume")
-                                    .h(38.0)
-                                    .px(18.0)
-                                    .radius(8.0)
-                                    .center()
-                                    .fill(t.text)
-                                    .hover(t.hover)
-                                    .motion(theme::motion::CONTROL)
-                                    .focusable(true)
-                                    .focus_on_light()
-                                    .press_scale(0.97)
-                                    .cursor(rune::Cursor::Pointer)
-                                    .child(text("▸ Resume").font(type_::label()).color(t.bg))
+                                theme::hero_play_button("home-hero-play", cta_label, t)
                                     .on_press(move |s: &mut State| s.play_episode(play.clone())),
                             )
-                            .child(
+                            .child(theme::elevation::frosted_pill(
                                 el().key("home-hero-open")
                                     .role("button")
                                     .label("More info")
@@ -1565,8 +1556,6 @@ fn home_hero(s: &State, t: &tok::Theme) -> Option<El> {
                                     .px(16.0)
                                     .radius(8.0)
                                     .center()
-                                    .fill(Color::WHITE.alpha(0.10))
-                                    .outline(1.0, 0.0, Color::WHITE.alpha(0.10))
                                     .hover(t.hover)
                                     .motion(theme::motion::CONTROL)
                                     .focusable(true)
@@ -1575,7 +1564,8 @@ fn home_hero(s: &State, t: &tok::Theme) -> Option<El> {
                                     .cursor(rune::Cursor::Pointer)
                                     .child(text("More info").font(type_::label()).color(t.text))
                                     .on_press(move |s: &mut State| s.open_detail(detail.clone())),
-                            ),
+                                t,
+                            )),
                     ),
             ),
     )
@@ -1972,6 +1962,7 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
         .radius(10.0)
         .clip_rounded(10.0)
         .fill(t.card)
+        .inset_edge()
         .outline(1.0, 0.0, t.card_border)
         .shadow(1.0, 2.0, Color::BLACK.alpha(0.25))
         .shadow(6.0, 18.0, t.shadow_soft)
@@ -2017,11 +2008,8 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
         );
     if show_progress && watched > 0.0 {
         card = card.child(
-            el().absolute(0.0, RESUME_H - 3.0)
-                .w((RESUME_W * watched).max(2.0))
-                .h(2.5)
-                .fill(crate::theme::accent())
-                .motion(theme::motion::PROGRESS),
+            el().absolute(0.0, RESUME_H - 3.5)
+                .child(theme::progress_bar(RESUME_W, 3.5, watched)),
         );
     }
     report_focused_rect(card, s, &card_key)
@@ -2141,7 +2129,10 @@ fn library_strip(s: &State, t: &tok::Theme) -> El {
                 .focus_visual(2.0)
                 .press_scale(0.97)
                 .cursor(rune::Cursor::Pointer)
-                .child(icon(&theme::icon::LIBRARY, 16.0).color(t.text_secondary))
+                .child(
+                    icon(theme::library_icon(kind.as_deref(), &library.name), 16.0)
+                        .color(t.text_secondary),
+                )
                 .child(
                     text(library.name.clone())
                         .font(type_::label())
@@ -2439,6 +2430,7 @@ fn cast_picker(s: &State, t: &tok::Theme) -> El {
         .gap(6.0)
         .radius(14.0)
         .fill(t.card)
+        .inset_edge()
         .outline(1.0, 0.0, t.card_border)
         .shadow(0.0, 18.0, theme::colors().shadow_soft)
         .child(
@@ -2984,13 +2976,11 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
                 .justify_end()
                 .child(
                     row()
-                        .h(20.0)
-                        .px(7.0)
-                        .radius(6.0)
+                        .h(18.0)
+                        .px(6.0)
+                        .radius(5.0)
                         .items_center()
-                        .fill(rune::Color::BLACK.alpha(0.62))
-                        .outline(1.0, 0.0, rune::Color::WHITE.alpha(0.10))
-                        .shadow(1.0, 2.0, rune::Color::BLACK.alpha(0.30))
+                        .fill(rune::Color::BLACK.alpha(0.55))
                         .child(badges),
                 ),
         );

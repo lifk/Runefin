@@ -1478,13 +1478,13 @@ impl State {
         self.hidden_home.contains(item_id)
     }
 
-    /// The compact hero's subject: the first Continue Watching entry that is not hidden.
-    /// `None` means there is nothing to feature, whatever the setting says.
+    /// The hero billboard's subject: the focused Home card, or the first visible resume item.
     pub fn hero_item(&self) -> Option<&jellyfin_api::Item> {
-        self.home_data
-            .resume
-            .iter()
-            .find(|item| !self.is_home_hidden(&item.id))
+        crate::home::focused_hero_item(
+            &self.home_data,
+            self.focused_key.as_deref(),
+            &self.hidden_home,
+        )
     }
 
     pub fn hide_from_home(&mut self, item_id: String) {

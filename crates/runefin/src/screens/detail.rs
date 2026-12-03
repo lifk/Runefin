@@ -7,7 +7,7 @@ use rune::tok;
 use crate::theme::FocusVisual;
 use crate::theme::SurfaceStyle;
 use crate::theme::{self, type_};
-use rune::{Color, El, ScrollSpec, SurfaceFit, col, el, row, text, text_input};
+use rune::{Color, El, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input};
 
 use crate::detail::{self, DetailState};
 use crate::state::State;
@@ -16,6 +16,40 @@ use super::{hero_style, placeholder, subtitle_style};
 
 const DETAIL_POSTER_W: f32 = 240.0;
 const DETAIL_POSTER_H: f32 = 360.0;
+
+fn icon_action(
+    key: &str,
+    label: &str,
+    help: &str,
+    glyph: &'static rune::Icon,
+    active_tint: Option<Color>,
+    t: &tok::Theme,
+    on: impl Fn(&mut State) + 'static,
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(label.to_string())
+        .help(help.to_string())
+        .w(38.0)
+        .h(38.0)
+        .radius(19.0)
+        .center()
+        .fill(active_tint.map_or(t.card, |c| c.alpha(0.16)))
+        .surface_sheen()
+        .outline(
+            1.0,
+            0.0,
+            active_tint.map_or(t.card_border, |c| c.alpha(0.55)),
+        )
+        .hover(t.hover)
+        .motion(crate::theme::motion::CONTROL)
+        .focusable(true)
+        .focus_visual(2.0)
+        .press_scale(0.95)
+        .cursor(rune::Cursor::Pointer)
+        .child(icon(glyph, 16.0).color(active_tint.unwrap_or(t.text)))
+        .on_press(on)
+}
 
 pub(super) fn detail_screen(s: &State, detail: &DetailState) -> El {
     let t = theme::colors();
@@ -28,40 +62,28 @@ pub(super) fn detail_screen(s: &State, detail: &DetailState) -> El {
         .h_full()
         .fill(t.bg)
         .child(backdrop(s, detail, &t, hero_h))
-        .child(
-            el().absolute(0.0, (hero_h - 180.0).max(0.0))
-                .w_full()
-                .h(180.0)
-                .linear_gradient(
-                    std::f32::consts::PI,
-                    [(0.0, Color::TRANSPARENT), (1.0, t.bg)],
-                ),
-        )
-        .child(
-            el().absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .gradient(Color::TRANSPARENT, t.bg),
-        )
-        .child(el().absolute(0.0, 0.0).w_full().h_full().linear_gradient(
+        .child(el().absolute(0.0, 0.0).w_full().h(hero_h).linear_gradient(
             std::f32::consts::FRAC_PI_2,
             [
-                (0.0, t.bg.alpha(0.92)),
-                (0.38, t.bg.alpha(0.78)),
-                (0.62, t.bg.alpha(0.28)),
+                (0.0, t.bg.alpha(0.82)),
+                (0.35, t.bg.alpha(0.44)),
+                (0.65, t.bg.alpha(0.08)),
                 (1.0, Color::TRANSPARENT),
             ],
         ))
-        // A bright backdrop can sit behind the title even when the horizontal scrim is on the
-        // wrong side of the split; keep the top third readable without hiding the artwork.
-        .child(el().absolute(0.0, 0.0).w_full().h(360.0).linear_gradient(
-            std::f32::consts::PI,
-            [
-                (0.0, t.bg.alpha(0.72)),
-                (0.62, t.bg.alpha(0.24)),
-                (1.0, Color::TRANSPARENT),
-            ],
-        ));
+        .child(
+            el().absolute(0.0, (hero_h - 220.0).max(0.0))
+                .w_full()
+                .h(220.0)
+                .linear_gradient(
+                    std::f32::consts::PI,
+                    [
+                        (0.0, Color::TRANSPARENT),
+                        (0.65, t.bg.alpha(0.75)),
+                        (1.0, t.bg),
+                    ],
+                ),
+        );
 
     let mut content = col()
         .key("detail-content")
@@ -69,16 +91,15 @@ pub(super) fn detail_screen(s: &State, detail: &DetailState) -> El {
         .h_full()
         .padding(40.0)
         .gap(18.0)
-        .child(
+        .child(theme::elevation::frosted_pill(
             el().key("detail-back")
                 .role("button")
-                .h(32.0)
-                .w(92.0)
+                .label("← Back")
+                .h(34.0)
+                .w(88.0)
                 .px(12.0)
-                .radius(8.0)
+                .radius(17.0)
                 .center()
-                .fill(t.card)
-                .surface_sheen()
                 .shadow(1.0, 2.0, t.shadow)
                 .hover(t.hover)
                 .motion(crate::theme::motion::CONTROL)
@@ -86,9 +107,16 @@ pub(super) fn detail_screen(s: &State, detail: &DetailState) -> El {
                 .focus_visual(2.0)
                 .press_scale(0.97)
                 .cursor(rune::Cursor::Pointer)
-                .child(text("← Back").font(type_::label()).color(t.text))
+                .child(
+                    row()
+                        .gap(6.0)
+                        .center_y()
+                        .child(icon(&theme::icon::ARROW_LEFT, 14.0).color(t.text))
+                        .child(text("Back").font(type_::label()).color(t.text)),
+                )
                 .on_press(|s: &mut State| s.back_from_detail()),
-        );
+            &t,
+        ));
 
     if detail.loading && detail.item.name.is_empty() {
         content = content.child(detail_skeleton(&t));
@@ -382,7 +410,14 @@ fn preplay_sheet(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
         .items_center()
         .fill(Color::BLACK.alpha(0.48))
         .on_press(|s: &mut State| s.close_preplay())
-        .child(theme::elevation::frosted(panel, t))
+        .child(
+            theme::elevation::frosted(panel, t).transition(
+                rune::Transition::opacity()
+                    .combined(rune::Transition::scale(0.97))
+                    .combined(rune::Transition::offset(0.0, 8.0))
+                    .springs(theme::motion::SHEET_PAIR),
+            ),
+        )
 }
 
 pub(super) fn playlist_create_modal(s: &State, item: &Item, t: &tok::Theme) -> El {
@@ -893,13 +928,15 @@ fn hero(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
     .key("detail-meta");
     let extended = detail::extended_metadata(&detail.item);
     let is_boxset = detail.item.kind == "BoxSet";
+    let primary_text = detail::primary_label(detail);
     let primary = el()
         .key("detail-play")
         .role("button")
-        .h(36.0)
-        .min_w(150.0)
+        .label(primary_text.clone())
+        .h(38.0)
+        .min_w(140.0)
         .px(18.0)
-        .radius(9.0)
+        .radius(19.0)
         .center()
         .fill(crate::theme::accent())
         .gradient(Color::WHITE.alpha(0.18), Color::TRANSPARENT)
@@ -911,9 +948,15 @@ fn hero(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
         .focus_visual(2.0)
         .press_scale(0.97)
         .child(
-            text(detail::primary_label(detail))
-                .font(type_::label())
-                .color(theme::on_accent()),
+            row()
+                .gap(7.0)
+                .center_y()
+                .child(icon(&theme::icon::PLAY, 14.0).color(theme::on_accent()))
+                .child(
+                    text(primary_text)
+                        .font(type_::label())
+                        .color(theme::on_accent()),
+                ),
         )
         .cursor(rune::Cursor::Pointer)
         .on_press(|s: &mut State| s.play_detail());
@@ -922,78 +965,45 @@ fn hero(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
         .user_data
         .as_ref()
         .is_some_and(|user| user.is_favorite);
-    let favorite = el()
-        .key("detail-favorite")
-        .role("button")
-        .h(36.0)
-        .px(12.0)
-        .radius(9.0)
-        .center()
-        .fill(t.card)
-        .outline(
-            1.0,
-            0.0,
-            if favorite {
-                crate::theme::accent().alpha(0.70)
-            } else {
-                t.card_border
-            },
-        )
-        .hover(t.hover)
-        .motion(crate::theme::motion::CONTROL)
-        .focusable(true)
-        .focus_visual(2.0)
-        .press_scale(0.97)
-        .label(if favorite {
+    let favorite = icon_action(
+        "detail-favorite",
+        if favorite {
             "Remove favourite"
         } else {
             "Add favourite"
-        })
-        .child(
-            text(if favorite { "Favourited" } else { "Favourite" })
-                .font(type_::label())
-                .color(if favorite {
-                    crate::theme::accent()
-                } else {
-                    t.text
-                }),
-        )
-        .cursor(rune::Cursor::Pointer)
-        .on_press(|s: &mut State| s.toggle_favorite());
+        },
+        if favorite { "Favourited" } else { "Favourite" },
+        if favorite {
+            &theme::icon::HEART_FILLED
+        } else {
+            &theme::icon::HEART
+        },
+        favorite.then(theme::status::danger),
+        t,
+        |s| s.toggle_favorite(),
+    );
     let played = detail
         .item
         .user_data
         .as_ref()
         .is_some_and(|user| user.played);
-    let played = el()
-        .key("detail-played")
-        .role("button")
-        .h(36.0)
-        .px(12.0)
-        .radius(9.0)
-        .center()
-        .fill(t.card)
-        .gradient(Color::WHITE.alpha(0.075), Color::TRANSPARENT)
-        .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-        .shadow(2.0, 6.0, Color::BLACK.alpha(0.18))
-        .outline(1.0, 0.0, t.card_border)
-        .hover(t.hover)
-        .motion(crate::theme::motion::CONTROL)
-        .focusable(true)
-        .focus_visual(2.0)
-        .press_scale(0.97)
-        .label(if played {
+    let played = icon_action(
+        "detail-played",
+        if played {
             "Mark unwatched"
         } else {
             "Mark watched"
-        })
-        .child(
-            text(if played { "Unwatched" } else { "Watched" })
-                .font(type_::label())
-                .color(t.text),
-        )
-        .cursor(rune::Cursor::Pointer)
-        .on_press(|s: &mut State| s.toggle_played());
+        },
+        if played {
+            "Mark as unwatched"
+        } else {
+            "Mark as watched"
+        },
+        &theme::icon::CHECK,
+        played.then(theme::status::success),
+        t,
+        |s| s.toggle_played(),
+    );
 
     let mut info = col()
         .grow(1.0)
@@ -1083,44 +1093,26 @@ fn hero(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
                             .press_scale(0.97)
                             .cursor(rune::Cursor::Pointer)
                             .child(
-                                text("▾")
-                                    .font(type_::label())
-                                    .color(theme::on_accent()),
+                                icon(&theme::icon::CHEVRON_DOWN, 14.0).color(theme::on_accent()),
                             )
                             .on_press(|s: &mut State| s.open_preplay()),
                     );
                 }
-                // Start over belongs to the item the primary action opens, not the series
-                // aggregate: a series carries no position of its own even when its Next Up
-                // episode is 18 minutes in.
                 if detail
                     .play_target()
                     .and_then(|item| item.user_data.as_ref())
                     .and_then(|user| user.position_ms())
                     .is_some_and(|position| position > 0)
                 {
-                    actions = actions.child(
-                        el().key("detail-restart")
-                            .role("button")
-                            .h(36.0)
-                            .px(12.0)
-                            .radius(9.0)
-                            .center()
-                            .fill(t.card)
-                            .gradient(Color::WHITE.alpha(0.075), Color::TRANSPARENT)
-                            .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-                            .shadow(2.0, 6.0, Color::BLACK.alpha(0.18))
-                            .outline(1.0, 0.0, t.card_border)
-                            .hover(t.hover)
-                            .motion(crate::theme::motion::CONTROL)
-                            .focusable(true)
-                            .focus_visual(2.0)
-                            .press_scale(0.97)
-                            .label("Play from the beginning")
-                            .child(text("Start over").font(type_::label()).color(t.text))
-                            .cursor(rune::Cursor::Pointer)
-                            .on_press(|s: &mut State| s.play_detail_from_start()),
-                    );
+                    actions = actions.child(icon_action(
+                        "detail-restart",
+                        "Play from the beginning",
+                        "Start over",
+                        &theme::icon::RESTART,
+                        None,
+                        t,
+                        |s| s.play_detail_from_start(),
+                    ));
                 }
                 if !s.detail_theme_songs.is_empty() {
                     actions = actions.child(
@@ -1194,14 +1186,12 @@ fn hero(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
                         el().key("detail-trailer")
                             .role("button")
                             .label("Watch trailer")
-                            .h(36.0)
-                            .px(12.0)
-                            .radius(9.0)
+                            .h(38.0)
+                            .px(14.0)
+                            .radius(19.0)
                             .center()
                             .fill(t.card)
-                            .gradient(Color::WHITE.alpha(0.075), Color::TRANSPARENT)
-                            .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-                            .shadow(2.0, 6.0, Color::BLACK.alpha(0.18))
+                            .surface_sheen()
                             .outline(1.0, 0.0, t.card_border)
                             .hover(t.hover)
                             .motion(crate::theme::motion::CONTROL)
@@ -1212,13 +1202,19 @@ fn hero(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
                             .cursor(rune::Cursor::Pointer)
                             .on_press(|s: &mut State| s.play_detail_trailer())
                             .child(
-                                text(if s.trailer_loading {
-                                    "Loading trailer…"
-                                } else {
-                                    "Trailer"
-                                })
-                                .font(type_::label())
-                                .color(t.text),
+                                row()
+                                    .gap(6.0)
+                                    .center_y()
+                                    .child(icon(&theme::icon::PLAY, 12.0).color(t.text_secondary))
+                                    .child(
+                                        text(if s.trailer_loading {
+                                            "Loading…"
+                                        } else {
+                                            "Trailer"
+                                        })
+                                        .font(type_::label())
+                                        .color(t.text),
+                                    ),
                             ),
                     );
                 }
@@ -1317,93 +1313,80 @@ fn hero(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
                     format!("{caption} — open Downloads")
                 };
                 let downloaded = state.is_some_and(|state| state.is_done());
-                actions = actions.child(
-                    el().key("detail-download")
-                        .role("button")
-                        .label(label)
-                        .h(36.0)
-                        .px(12.0)
-                        .radius(9.0)
-                        .center()
-                        .fill(t.card)
-                        .outline(
-                            1.0,
-                            0.0,
-                            if downloaded {
-                                theme::status::success().alpha(0.55)
-                            } else {
-                                t.card_border
-                            },
-                        )
-                        .hover(t.hover)
-                        .motion(crate::theme::motion::CONTROL)
-                        .focusable(true)
-                        .focus_visual(2.0)
-                        .press_scale(0.97)
-                        .cursor(rune::Cursor::Pointer)
-                        .child(
-                            text(caption.clone())
-                                .font(type_::label())
-                                .color(if downloaded {
-                                    theme::status::success()
-                                } else {
-                                    t.text
-                                }),
-                        )
-                        .on_press(move |s: &mut State| {
-                            if state.is_none() {
-                                s.download_item(&item);
-                            } else {
-                                s.open_downloads();
-                            }
+                let downloading = matches!(state, Some(crate::downloads::State::Downloading));
+                let mut dl_btn = el()
+                    .key("detail-download")
+                    .role("button")
+                    .label(label)
+                    .help(caption.clone())
+                    .h(38.0)
+                    .radius(19.0)
+                    .center()
+                    .fill(if downloaded {
+                        theme::status::success().alpha(0.16)
+                    } else {
+                        t.card
+                    })
+                    .surface_sheen()
+                    .outline(
+                        1.0,
+                        0.0,
+                        if downloaded {
+                            theme::status::success().alpha(0.55)
+                        } else {
+                            t.card_border
+                        },
+                    )
+                    .hover(t.hover)
+                    .motion(crate::theme::motion::CONTROL)
+                    .focusable(true)
+                    .focus_visual(2.0)
+                    .press_scale(0.97)
+                    .cursor(rune::Cursor::Pointer)
+                    .on_press(move |s: &mut State| {
+                        if state.is_none() {
+                            s.download_item(&item);
+                        } else {
+                            s.open_downloads();
+                        }
+                    });
+                dl_btn = if downloading {
+                    dl_btn.px(12.0).child(
+                        text(caption)
+                            .font(type_::label())
+                            .color(theme::accent()),
+                    )
+                } else {
+                    dl_btn.w(38.0).child(
+                        icon(&theme::icon::DOWNLOAD, 16.0).color(if downloaded {
+                            theme::status::success()
+                        } else {
+                            t.text
                         }),
-                );
+                    )
+                };
+                actions = actions.child(dl_btn);
             }
             if !is_boxset && crate::state::is_playable(&detail.item) {
-                actions = actions.child(
-                    el().key("detail-playlist")
-                        .role("button")
-                        .h(36.0)
-                        .px(12.0)
-                        .radius(9.0)
-                        .center()
-                        .fill(t.card)
-                        .gradient(Color::WHITE.alpha(0.075), Color::TRANSPARENT)
-                        .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-                        .shadow(2.0, 6.0, Color::BLACK.alpha(0.18))
-                        .outline(1.0, 0.0, t.card_border)
-                        .hover(t.hover)
-                        .motion(crate::theme::motion::CONTROL)
-                        .focusable(true)
-                        .focus_visual(2.0)
-                        .press_scale(0.97)
-                        .label("Add to a playlist")
-                        .child(text("Playlist").font(type_::label()).color(t.text))
-                        .cursor(rune::Cursor::Pointer)
-                        .on_press(|s: &mut State| s.toggle_playlist_picker()),
-                );
-                actions = actions.child(
-                    el().key("detail-collection-add")
-                        .role("button")
-                        .h(36.0)
-                        .px(12.0)
-                        .radius(9.0)
-                        .center()
-                        .fill(t.card)
-                        .gradient(Color::WHITE.alpha(0.075), Color::TRANSPARENT)
-                        .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-                        .shadow(2.0, 6.0, Color::BLACK.alpha(0.18))
-                        .outline(1.0, 0.0, t.card_border)
-                        .hover(t.hover)
-                        .motion(crate::theme::motion::CONTROL)
-                        .focusable(true)
-                        .focus_visual(2.0)
-                        .press_scale(0.97)
-                        .label("Add to a collection")
-                        .child(text("Collection").font(type_::label()).color(t.text))
-                        .cursor(rune::Cursor::Pointer)
-                        .on_press(|s: &mut State| s.toggle_collection_picker()),
-                );
+                actions = actions
+                    .child(icon_action(
+                        "detail-playlist",
+                        "Add to a playlist",
+                        "Add to a playlist",
+                        &theme::icon::LIST,
+                        None,
+                        t,
+                        |s| s.toggle_playlist_picker(),
+                    ))
+                    .child(icon_action(
+                        "detail-collection-add",
+                        "Add to a collection",
+                        "Add to a collection",
+                        &theme::icon::LAYERS,
+                        None,
+                        t,
+                        |s| s.toggle_collection_picker(),
+                    ));
             }
             actions
         });

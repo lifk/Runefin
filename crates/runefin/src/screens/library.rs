@@ -246,14 +246,17 @@ fn play_queue_button(label: &str, key: &str, t: &tok::Theme, shuffle: bool) -> E
 }
 
 fn back_button(s: &State, t: &tok::Theme) -> El {
+    let label = s.library_back_label();
     el().key("library-back")
         .role("button")
+        .label(format!("← {label}"))
         .h(34.0)
         .px(12.0)
-        .radius(8.0)
+        .radius(17.0)
         .center()
         .fill(t.card)
         .surface_sheen()
+        .outline(1.0, 0.0, t.card_border)
         .shadow(1.0, 2.0, t.shadow)
         .hover(t.hover)
         .motion(crate::theme::motion::CONTROL)
@@ -261,9 +264,11 @@ fn back_button(s: &State, t: &tok::Theme) -> El {
         .focus_visual(2.0)
         .press_scale(0.97)
         .child(
-            text(format!("← {}", s.library_back_label()))
-                .font(type_::label())
-                .color(t.text),
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(icon(&theme::icon::ARROW_LEFT, 14.0).color(t.text))
+                .child(text(label).font(type_::label()).color(t.text)),
         )
         .cursor(rune::Cursor::Pointer)
         .on_press(|s: &mut State| s.back_from_library())
@@ -357,27 +362,29 @@ fn library_toolbar(s: &State, library: &LibraryState, t: &tok::Theme) -> El {
                 |s: &mut State| s.clear_library_search(),
             ));
         }
-        for sort in [SortMode::Name, SortMode::Added, SortMode::Rating] {
-            let key = format!("sort-{}", sort.label().to_ascii_lowercase());
-            lead = lead.child(toolbar_button(
-                sort.label(),
-                &key,
-                library.sort == sort,
+        let mut sort_items: Vec<El> = [SortMode::Name, SortMode::Added, SortMode::Rating]
+            .into_iter()
+            .map(|sort| {
+                let key = format!("sort-{}", sort.label().to_ascii_lowercase());
+                theme::pill_button_el(&key, sort.label(), library.sort == sort, true, t)
+                    .on_press(move |s: &mut State| s.set_sort(sort))
+            })
+            .collect();
+        sort_items.push(
+            theme::pill_button_el(
+                "sort-direction",
+                if library.ascending {
+                    "↑ Asc"
+                } else {
+                    "↓ Desc"
+                },
+                false,
+                true,
                 t,
-                move |s: &mut State| s.set_sort(sort),
-            ));
-        }
-        lead = lead.child(toolbar_button(
-            if library.ascending {
-                "↑ Asc"
-            } else {
-                "↓ Desc"
-            },
-            "sort-direction",
-            false,
-            t,
-            |s: &mut State| s.toggle_sort_direction(),
-        ));
+            )
+            .on_press(|s: &mut State| s.toggle_sort_direction()),
+        );
+        lead = lead.child(theme::segmented_group(sort_items, t));
     }
     if playlist {
         lead = lead.child(toolbar_button(
@@ -464,21 +471,15 @@ fn library_toolbar(s: &State, library: &LibraryState, t: &tok::Theme) -> El {
             }));
     }
     if library.total > 0 {
-        tools = tools
-            .child(toolbar_button(
-                "Grid",
-                "view-grid",
-                library.view == ViewMode::Grid,
-                t,
-                |s: &mut State| s.set_view(ViewMode::Grid),
-            ))
-            .child(toolbar_button(
-                "List",
-                "view-list",
-                library.view == ViewMode::List,
-                t,
-                |s: &mut State| s.set_view(ViewMode::List),
-            ));
+        tools = tools.child(theme::segmented_group(
+            [
+                theme::pill_button_el("view-grid", "Grid", library.view == ViewMode::Grid, true, t)
+                    .on_press(|s: &mut State| s.set_view(ViewMode::Grid)),
+                theme::pill_button_el("view-list", "List", library.view == ViewMode::List, true, t)
+                    .on_press(|s: &mut State| s.set_view(ViewMode::List)),
+            ],
+            t,
+        ));
     }
     col().w_full().min_w(0.0).child(lead).child(tools)
 }
@@ -1032,29 +1033,7 @@ fn toolbar_button(
     t: &tok::Theme,
     on: impl Fn(&mut State) + 'static,
 ) -> El {
-    el().key(key)
-        .role("button")
-        .h(30.0)
-        .px(10.0)
-        .radius(8.0)
-        .center()
-        .fill(if selected {
-            crate::theme::accent()
-        } else {
-            t.card
-        })
-        .hover(t.hover)
-        .motion(crate::theme::motion::CONTROL)
-        .focusable(true)
-        .focus_visual(2.0)
-        .press_scale(0.96)
-        .child(
-            text(label)
-                .font(type_::label())
-                .color(if selected { t.bg } else { t.text }),
-        )
-        .cursor(rune::Cursor::Pointer)
-        .on_press(move |s: &mut State| on(s))
+    theme::pill_button_el(key, label, selected, false, t).on_press(move |s: &mut State| on(s))
 }
 
 fn library_body(s: &State, library: &LibraryState, t: &tok::Theme) -> El {
