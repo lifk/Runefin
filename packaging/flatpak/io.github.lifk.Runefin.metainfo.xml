@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.1" date="2026-12-03">
+      <description>
+        <p>
+          Fixes Live TV guide alignment so currently-airing programmes appear at Now, removes
+          duplicate Search hint chips and raw episode filenames, cleans up Hub library labels and
+          Remote device names, and polishes the UI with a frosted navigation rail, gliding focus
+          halo, dynamic Home billboard, circular Detail secondary actions, segmented Library
+          controls, and richer Live Guide cells.
+        </p>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-01">
       <description>
         <p>
