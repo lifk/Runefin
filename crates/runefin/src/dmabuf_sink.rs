@@ -23,7 +23,7 @@ use rune::NativeSurface;
 use crate::playback_trace::Trace;
 use crate::player::ColourFacts;
 use rune::native_surface::linux::{Dmabuf, DmabufBuffer, DmabufPlane};
-use rune::native_surface::{ColorInfo, Matrix, Transfer};
+use rune::native_surface::{ColorGamut, ColorInfo, Matrix, Transfer};
 
 struct DrmCaps {
     width: u32,
@@ -125,6 +125,12 @@ impl BaseSinkImpl for Imp {
                 gstreamer_video::VideoTransferFunction::Smpte2084 => Transfer::Pq,
                 gstreamer_video::VideoTransferFunction::AribStdB67 => Transfer::Hlg,
                 _ => Transfer::Bt709,
+            },
+            // P3-D65 (SMPTE EG 432-1) is the one wide gamut the surface pipeline names; every
+            // other source keeps sRGB primaries, as before, and HDR's BT.2020 converts in-shader.
+            gamut: match colorimetry.primaries() {
+                gstreamer_video::VideoColorPrimaries::Smpteeg432 => ColorGamut::DisplayP3,
+                _ => ColorGamut::Srgb,
             },
         };
         if let Ok(mut label) = self

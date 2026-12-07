@@ -15,7 +15,7 @@ use gstreamer::prelude::*;
 use gstreamer_app::AppSink;
 use gstreamer_video::VideoInfo;
 use rune::NativeSurface;
-use rune::native_surface::{ByteFrame, ColorInfo, Format, Matrix, Transfer};
+use rune::native_surface::{ByteFrame, ColorGamut, ColorInfo, Format, Matrix, Transfer};
 
 use crate::playback_trace::{self, Trace};
 
@@ -1064,6 +1064,10 @@ fn set_cpu_callbacks(
                     transfer: match colorimetry.transfer() {
                         gstreamer_video::VideoTransferFunction::Srgb => Transfer::Srgb,
                         _ => Transfer::Bt709,
+                    },
+                    gamut: match colorimetry.primaries() {
+                        gstreamer_video::VideoColorPrimaries::Smpteeg432 => ColorGamut::DisplayP3,
+                        _ => ColorGamut::Srgb,
                     },
                 };
                 let format = if matches!(
