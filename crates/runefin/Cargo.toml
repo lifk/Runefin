@@ -48,7 +48,7 @@ tokio = { version = "1", features = ["rt", "net", "time"] }
 gilrs = "0.11.2"
 # A Steam "Exit game" (and Ctrl+C in a terminal) sends SIGTERM/SIGINT, which would bypass every
 # save and playback-stop path. signal-hook turns both into the app's own quit; see design.md §7.
-signal-hook = "0.3"
+signal-hook = "0.4"
 rune = { git = "https://github.com/lifk/rune", rev = "f9aa9b0a4b83dc5f7d3e751271ce98902969ae06", default-features = false, features = ["embedded-fonts", "svg", "dbus", "accessibility", "x11", "wayland-csd-frame"] }
 
 # Web: the same views through WebGL2/WebGPU; the browser owns networking, storage and video.
