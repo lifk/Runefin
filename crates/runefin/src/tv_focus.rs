@@ -31,6 +31,12 @@ pub fn contains(s: &State, key: &str) -> bool {
 /// Whether this router owns the current screen. A screen it does not know is left to Rune's own
 /// group handling.
 pub fn owns_screen(s: &State) -> bool {
+    // The connect screen is the app before a session exists; it has no route of its own and its
+    // fields are not part of the signed-in screens' zones. Only the TV layout uses the D-pad
+    // router there: the desk layout keeps a field's own Up/Down.
+    if !s.is_signed_in() {
+        return s.big_screen;
+    }
     matches!(
         s.route,
         Route::Home
@@ -211,6 +217,16 @@ fn nav_key(s: &State) -> Option<String> {
 }
 
 fn zones(s: &State) -> (Vec<Zone>, bool) {
+    if !s.is_signed_in() {
+        return (
+            if s.big_screen {
+                connect_zones(s)
+            } else {
+                Vec::new()
+            },
+            false,
+        );
+    }
     if s.in_app.is_some() {
         return (in_app_zones(s), false);
     }
@@ -241,6 +257,34 @@ pub fn in_sidebar(s: &State, key: &str) -> bool {
         && zones
             .first()
             .is_some_and(|zone| zone.keys.iter().any(|zone_key| zone_key == key))
+}
+
+/// The sign-in card's controls, top to bottom. Without this the fields sat outside every zone:
+/// a focused text field kept Up/Down for its own caret, so the remote could not reach the next
+/// field once Back had closed the on-screen keyboard.
+fn connect_zones(s: &State) -> Vec<Zone> {
+    let mut keys = Vec::new();
+    if s.quick.is_some() {
+        // The Quick Connect card replaces the form; only Cancel is focusable.
+        keys.push("quick-connect-cancel".to_string());
+    } else {
+        // The caption action is above the Server box in reading order.
+        keys.push("discover".to_string());
+        keys.push("server".to_string());
+        for discovered in &s.discovered {
+            keys.push(format!("discover-{}", discovered.id));
+        }
+        keys.push("username".to_string());
+        keys.push("password".to_string());
+        keys.push("connect".to_string());
+        keys.push("quick-connect-start".to_string());
+    }
+    vec![Zone {
+        keys,
+        columns: 1,
+        parent: None,
+        parent_at: None,
+    }]
 }
 
 fn sidebar(_s: &State) -> Zone {
@@ -2098,4 +2142,38 @@ mod tests {
             Some("in-app-forward-10")
         );
     }
+}
+
+#[test]
+fn the_connect_form_moves_between_its_fields() {
+    let mut state = State::from_config(crate::config::Config::fresh());
+    state.big_screen = true;
+    state.step = crate::state::Step::Idle;
+    assert!(owns_screen(&state), "the connect screen is router-owned");
+    state.big_screen = false;
+    assert!(
+        !owns_screen(&state),
+        "the desk layout keeps its own field keys"
+    );
+    state.big_screen = true;
+    assert_eq!(
+        step(&state, Some("server"), TvAction::Down).as_deref(),
+        Some("username")
+    );
+    assert_eq!(
+        step(&state, Some("username"), TvAction::Down).as_deref(),
+        Some("password")
+    );
+    assert_eq!(
+        step(&state, Some("password"), TvAction::Down).as_deref(),
+        Some("connect")
+    );
+    assert_eq!(
+        step(&state, Some("username"), TvAction::Up).as_deref(),
+        Some("server")
+    );
+    assert_eq!(
+        step(&state, Some("password"), TvAction::Up).as_deref(),
+        Some("username")
+    );
 }

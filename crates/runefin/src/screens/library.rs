@@ -1343,8 +1343,8 @@ fn library_list_row(item: &Item, s: &State, t: &tok::Theme) -> El {
             .press_scale(0.995)
             .cursor(rune::Cursor::Pointer)
             .on_press({
-                let id = item.id.clone();
-                move |s: &mut State| s.open_detail(id.clone())
+                let item = item.clone();
+                move |s: &mut State| s.open_detail_item(item.clone())
             })
             .child(
                 el().w(40.0)

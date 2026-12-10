@@ -15,7 +15,9 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use rune::time::Instant;
 
 use rune::{FrameEncoded, FrameOutcome};
 

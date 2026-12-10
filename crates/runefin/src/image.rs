@@ -273,8 +273,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "runefin-cache-test-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            rune::time::SystemTime::now()
+                .duration_since(rune::time::UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_nanos())
         ));
         std::fs::create_dir_all(&dir).expect("a temp cache dir");
@@ -283,7 +283,7 @@ mod tests {
             std::fs::write(&path, vec![index; 1024]).expect("a cache file");
             // Force a distinct, increasing mtime so the trim order is deterministic; a coarse
             // filesystem clock would otherwise leave the oldest file ambiguous.
-            let stamp = std::time::UNIX_EPOCH
+            let stamp = rune::time::UNIX_EPOCH
                 + std::time::Duration::from_secs(1_700_000_000 + u64::from(index));
             let _ = std::fs::File::options()
                 .write(true)

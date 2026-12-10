@@ -105,10 +105,14 @@ fn downloads_content(s: &State, t: &tok::Theme) -> El {
                         .color(t.text_secondary),
                 )
                 .child(
-                    text(format!("Folder: {}", s.downloads.root))
-                        .key("downloads-folder")
-                        .font(type_::mono_caption())
-                        .color(t.text_secondary.alpha(0.8)),
+                    text(if cfg!(target_arch = "wasm32") {
+                        "Browser storage".to_string()
+                    } else {
+                        format!("Folder: {}", s.downloads.root)
+                    })
+                    .key("downloads-folder")
+                    .font(type_::mono_caption())
+                    .color(t.text_secondary.alpha(0.8)),
                 ),
         );
     }
@@ -117,14 +121,18 @@ fn downloads_content(s: &State, t: &tok::Theme) -> El {
 
     if !entries.is_empty() {
         body = body.child(
-            text(format!(
-                "Folder: {}{}",
-                s.downloads.root,
-                s.downloads
-                    .free
-                    .map(|free| format!(" · {} free", downloads::size(free)))
-                    .unwrap_or_default()
-            ))
+            text(if cfg!(target_arch = "wasm32") {
+                "Browser storage".to_string()
+            } else {
+                format!(
+                    "Folder: {}{}",
+                    s.downloads.root,
+                    s.downloads
+                        .free
+                        .map(|free| format!(" · {} free", downloads::size(free)))
+                        .unwrap_or_default()
+                )
+            })
             .key("downloads-folder")
             .font(type_::mono_caption())
             .color(t.text_secondary.alpha(0.8))

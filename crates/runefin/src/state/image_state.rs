@@ -381,7 +381,50 @@ impl State {
         };
         for (key, url, fallback, priority) in requests {
             self.current_images.insert(key.clone());
-            if self.requested_images.insert(key.clone()) {
+            if !self.requested_images.insert(key.clone()) {
+                continue;
+            }
+            // The browser fetches and decodes the image with its own codecs off the main
+            // thread; the URL carries `api_key`, so no custom header is needed. The handle is
+            // pending until the decode lands and the cache's waker redraws.
+            #[cfg(target_arch = "wasm32")]
+            {
+                // A broken Primary with a valid Backdrop needs the byte path, which tries both
+                // URLs; everything else decodes through the browser.
+                if let Some(fallback) = fallback {
+                    self.worker.request_image_with_fallback(
+                        client.clone(),
+                        key,
+                        url,
+                        fallback,
+                        priority,
+                    );
+                    continue;
+                }
+                let width = url
+                    .split("maxWidth=")
+                    .nth(1)
+                    .and_then(|rest| rest.split('&').next())
+                    .and_then(|width| width.parse::<u32>().ok())
+                    .unwrap_or(240);
+                let scale = self.image_scale.clamp(1.0, 4.0);
+                let image = self
+                    .image_cache
+                    .as_ref()
+                    .map(|cache| cache.url(&url, width as f32 / scale, scale));
+                if let Some(image) = image {
+                    let first = self.images.insert(key.clone(), image).is_none();
+                    if first {
+                        self.image_order.push_back(key);
+                    }
+                    self.trim_image_cache();
+                    continue;
+                }
+                self.requested_images.remove(&key);
+                continue;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
                 if let Some(fallback) = fallback {
                     self.worker.request_image_with_fallback(
                         client.clone(),

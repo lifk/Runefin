@@ -5,9 +5,10 @@
 //! visible key and caches it. A season pack repeats one `downloadId` and one size on every
 //! episode row; every aggregate here is per unique download.
 
+use rune::time::Instant;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rune::TextEdit;
 use seerr_api::{
@@ -434,6 +435,17 @@ impl State {
             }
             Err(message) => {
                 self.seerr.probe = None;
+                // Jellyseerr sends no CORS headers by default, so a page cannot call it even
+                // when the desktop app can. Say that instead of a bare transport error.
+                #[cfg(target_arch = "wasm32")]
+                let message = if message.contains("offline")
+                    || message.contains("CORS")
+                    || message.contains("reach")
+                {
+                    "Seerr could not be reached from this page. Jellyseerr must allow this origin (CORS); the desktop app does not need that.".to_string()
+                } else {
+                    message
+                };
                 self.seerr.error = Some(message);
             }
         }

@@ -1,0 +1,23 @@
+[package]
+name = "runefin-web"
+description = "Runefin in the browser: the same views through Rune's web target."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["jspi"]
+# JSPI fibers. Turn off with --no-default-features for Tizen 9 / Chromium M120, which has
+# neither WebAssembly.promising nor the exnref exception handling that the JSPI glue needs.
+jspi = ["runefin/jspi", "rune/jspi"]
+
+[dependencies]
+runefin = { path = "../runefin" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rune = { git = "https://github.com/lifk/rune", rev = "f9aa9b0a4b83dc5f7d3e751271ce98902969ae06", default-features = false, features = ["embedded-fonts", "svg", "accessibility", "webgl", "web-video"] }
+wasm-bindgen = "0.2"

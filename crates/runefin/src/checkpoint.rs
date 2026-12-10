@@ -17,7 +17,24 @@ pub fn path() -> Option<PathBuf> {
 }
 
 pub fn load() -> HashMap<String, i64> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        return web_storage()
+            .and_then(|storage| storage.get_item(WEB_KEY).ok().flatten())
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     path().map_or_else(HashMap::new, load_from)
+}
+
+/// The browser has no cache directory; the map lives in `localStorage`.
+#[cfg(target_arch = "wasm32")]
+const WEB_KEY: &str = "runefin.positions";
+
+#[cfg(target_arch = "wasm32")]
+fn web_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok()?
 }
 
 fn load_from(path: PathBuf) -> HashMap<String, i64> {
@@ -30,13 +47,31 @@ fn load_from(path: PathBuf) -> HashMap<String, i64> {
 /// Persist a snapshot on a worker thread. A failure is silent: a checkpoint is a convenience,
 /// not a reason to interrupt playback.
 pub fn save(map: HashMap<String, i64>) {
+    #[cfg(not(target_arch = "wasm32"))]
     std::thread::spawn(move || {
         if let Some(path) = path() {
             save_to(map, path);
         }
     });
+    // A page has no threads; a localStorage write is quick and the key is the whole store.
+    #[cfg(target_arch = "wasm32")]
+    if let Some(text) = encode(map)
+        && let Some(storage) = web_storage()
+    {
+        let _ = storage.set_item(WEB_KEY, &text);
+    }
 }
 
+/// The newest `MAX_ENTRIES` positive checkpoints, as JSON.
+fn encode(map: HashMap<String, i64>) -> Option<String> {
+    let mut entries: Vec<(String, i64)> = map.into_iter().filter(|(_, ms)| *ms > 0).collect();
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+    entries.truncate(MAX_ENTRIES);
+    let map: HashMap<String, i64> = entries.into_iter().collect();
+    serde_json::to_string(&map).ok()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn save_to(map: HashMap<String, i64>, path: PathBuf) {
     let Some(parent) = path.parent() else {
         return;
@@ -44,13 +79,10 @@ fn save_to(map: HashMap<String, i64>, path: PathBuf) {
     if std::fs::create_dir_all(parent).is_err() {
         return;
     }
-    let mut entries: Vec<(String, i64)> = map.into_iter().filter(|(_, ms)| *ms > 0).collect();
-    entries.sort_by_key(|entry| std::cmp::Reverse(entry.1));
-    entries.truncate(MAX_ENTRIES);
-    let map: HashMap<String, i64> = entries.into_iter().collect();
-    let Ok(text) = serde_json::to_vec(&map) else {
+    let Some(text) = encode(map) else {
         return;
     };
+    let text = text.into_bytes();
     let temporary = path.with_extension("json.part");
     if std::fs::write(&temporary, text).is_ok() {
         let _ = std::fs::rename(temporary, path);

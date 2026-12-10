@@ -140,6 +140,17 @@ impl DetailState {
             error: None,
         }
     }
+
+    /// A card already carries most of what the hero draws (name, art, year, runtime, genres,
+    /// overview, watch state). The page opens on that copy and the item request fills the rest
+    /// (people, chapters, media sources, seasons), so the cards that opened it and the page
+    /// never disagree about what was pressed. The seed's id must already be the route id.
+    pub fn seeded(id: &str, seed: Item) -> DetailState {
+        DetailState {
+            item: seed,
+            ..DetailState::loading(id)
+        }
+    }
 }
 
 /// The item plus, for a series, its seasons and the first season's episodes.
@@ -159,8 +170,13 @@ pub fn load(client: &Client, id: &str) -> Result<DetailPage, String> {
     if item.kind == "BoxSet" {
         collection = collection_children(client, &item.id)?;
     }
-    // A missing trailer list is normal (most items have none) and must not fail the page.
-    let local_trailers = client.local_trailers(&item.id).unwrap_or_default();
+    // A missing trailer list is normal (most items have none) and must not fail the page. A
+    // no-JSPI page skips the extra request: the trailer button is optional, the page is not.
+    let local_trailers = if crate::state::LEAN_FETCH {
+        Vec::new()
+    } else {
+        client.local_trailers(&item.id).unwrap_or_default()
+    };
     Ok(DetailPage {
         item,
         seasons,

@@ -7,18 +7,27 @@ impl State {
     /// its series, which is the page with seasons and the next-up row.
     pub fn open_detail(&mut self, id: String) {
         self.detail_match_id = None;
-        self.open_detail_inner(id);
+        self.open_detail_inner(id, None);
+    }
+
+    /// Open a page for a card's item. The card's copy seeds the hero, so the page paints from
+    /// what was pressed instead of a skeleton while `/Items/{id}` is in flight.
+    pub fn open_detail_item(&mut self, item: Item) {
+        let (id, seed) = detail_seed(item);
+        self.open_detail_inner(id, Some(seed));
+        self.detail_match_id = None;
     }
 
     /// A card opened a detail page: its poster flies to the page's poster as one shared element
     /// (`El::matched`). The id names the card's rail too, because the same series can sit in two
     /// rails and Rune matches the last id in tree order.
-    pub fn open_detail_from_card(&mut self, id: String, match_id: String) {
-        self.open_detail_inner(id);
+    pub fn open_detail_from_card(&mut self, item: Item, match_id: String) {
+        let (id, seed) = detail_seed(item);
+        self.open_detail_inner(id, Some(seed));
         self.detail_match_id = Some(match_id);
     }
 
-    fn open_detail_inner(&mut self, id: String) {
+    fn open_detail_inner(&mut self, id: String, seed: Option<Item>) {
         if matches!(self.route, Route::Detail { .. }) {
             // Opening a collection member from the collection page: remember the parent so
             // Back returns to it instead of skipping to the library.
@@ -30,10 +39,17 @@ impl State {
             self.detail_return = self.route.clone();
             self.detail_stack.clear();
         }
+        self.forget_prefetch();
         self.capture_library_scroll();
         self.route = Route::Detail { id: id.clone() };
         self.remember_place();
-        self.detail = Some(DetailState::loading(&id));
+        // A seed with someone else's id would draw the wrong title under the right route; an
+        // unnamed one has nothing to draw, so both fall back to the skeleton.
+        let seed = seed.filter(|item| item.id == id && !item.name.is_empty());
+        self.detail = Some(match seed {
+            Some(item) => DetailState::seeded(&id, item),
+            None => DetailState::loading(&id),
+        });
         self.detail_notice = None;
         self.detail_imdb = None;
         self.detail_imdb_for = None;
@@ -62,6 +78,25 @@ impl State {
         self.seerr.series_error = None;
         self.seerr_series_for = None;
         self.seerr_series_load.cancel();
+        if self
+            .detail
+            .as_ref()
+            .is_some_and(|detail| !detail.item.name.is_empty())
+        {
+            // Start the art and the rating now: both are keyed by the seed, and waiting for
+            // the item request would leave the page on a placeholder for the whole round trip.
+            self.request_detail_images();
+            self.request_imdb_rating();
+        }
+        // A card carries the resume point, so the server can start converting while its item
+        // request is still in flight. Only a playable seed (a film or an episode) has a target.
+        if let Some(item) = self
+            .detail
+            .as_ref()
+            .and_then(|detail| detail.play_target().cloned())
+        {
+            self.prefetch_playback_for(item);
+        }
         self.load_detail(id);
     }
 
@@ -78,6 +113,7 @@ impl State {
 
     /// Back from detail to the library or home screen, restoring the library's viewport.
     pub fn back_from_detail(&mut self) {
+        self.forget_prefetch();
         self.capture_library_scroll();
         // Child-page theme and extras must not decorate the parent behind it.
         self.stop_theme_media();
@@ -141,34 +177,11 @@ impl State {
         self.detail_similar_for = Some(id.clone());
         self.detail_extras_for = Some(id.clone());
         self.detail_collections_for = Some(id.clone());
-        let collections_client = client.clone();
-        self.detail_collections_load.request(id.clone(), move |id| {
-            collections_client
-                .item_collections(&id)
-                .map_err(|error| error.user_message())
-        });
-        self.detail_theme_for = Some(id.clone());
-        let theme_client = client.clone();
-        self.detail_theme_load.request(id.clone(), move |id| {
-            theme_client
-                .theme_media(&id)
-                .map_err(|error| error.user_message())
-        });
-        let extras_client = client.clone();
-        self.detail_extras_load.request(id.clone(), move |id| {
-            extras_client
-                .special_features(&id)
-                .map_err(|error| error.user_message())
-        });
-        let similar_client = client.clone();
-        self.detail_similar_load.request(id.clone(), move |id| {
-            similar_client
-                .similar(&id, 12)
-                .map(|items| items.into_iter().take(12).collect())
-                .map_err(|error| error.user_message())
-        });
-        self.detail_page
-            .request(id, move |id| match crate::detail::load(&client, &id) {
+        // The item comes first: it is what the page draws, and the side requests below must not
+        // take its turn on a link that gives each request a slot.
+        let page_client = client.clone();
+        self.detail_page.request(id.clone(), move |id| {
+            match crate::detail::load(&page_client, &id) {
                 Ok(page) => page,
                 Err(error) => DetailPage {
                     item: Item {
@@ -182,7 +195,39 @@ impl State {
                     local_trailers: Vec::new(),
                     error: Some(error),
                 },
+            }
+        });
+        // Tizen's no-JSPI page pays a frozen frame per request. The item above is what the
+        // page needs; the optional rows (collections, theme, extras, similar) are skipped
+        // there and stay absent rather than stalling every detail open.
+        if !crate::state::LEAN_FETCH {
+            let collections_client = client.clone();
+            self.detail_collections_load.request(id.clone(), move |id| {
+                collections_client
+                    .item_collections(&id)
+                    .map_err(|error| error.user_message())
             });
+            self.detail_theme_for = Some(id.clone());
+            let theme_client = client.clone();
+            self.detail_theme_load.request(id.clone(), move |id| {
+                theme_client
+                    .theme_media(&id)
+                    .map_err(|error| error.user_message())
+            });
+            let extras_client = client.clone();
+            self.detail_extras_load.request(id.clone(), move |id| {
+                extras_client
+                    .special_features(&id)
+                    .map_err(|error| error.user_message())
+            });
+            let similar_client = client.clone();
+            self.detail_similar_load.request(id.clone(), move |id| {
+                similar_client
+                    .similar(&id, 12)
+                    .map(|items| items.into_iter().take(12).collect())
+                    .map_err(|error| error.user_message())
+            });
+        }
     }
 
     pub(super) fn apply_detail_page(&mut self, page: DetailPage) {
@@ -206,11 +251,17 @@ impl State {
         self.request_detail_images();
         self.request_imdb_rating();
         self.request_seerr_series();
+        self.prefetch_playback_for_detail();
     }
 
     /// IMDb comes from the public dataset; if that download fails and the reader configured an
     /// OMDb key, it is a fallback. TMDb and RT arrive with the item and never wait for either.
     fn request_imdb_rating(&mut self) {
+        if crate::state::LEAN_FETCH {
+            // The ratings dataset is a download of its own; the TMDb/RT badges arrive with the
+            // item, and the IMDb link stays a link.
+            return;
+        }
         self.detail_imdb = None;
         self.detail_imdb_for = None;
         let Some(detail) = &self.detail else {
@@ -875,11 +926,71 @@ impl State {
     }
 }
 
+/// The route id and the facts a card can hand a detail page. An episode card opens its series,
+/// so its seed is a Series built from the fields the card carries (series name and poster) and
+/// not the episode's own name and still; the request then fills the overview, cast and episodes.
+fn detail_seed(item: Item) -> (String, Item) {
+    let Some(series) = item.series_id.clone() else {
+        return (item.id.clone(), item);
+    };
+    let mut image_tags = std::collections::HashMap::new();
+    if let Some(tag) = item.series_primary_image_tag.clone() {
+        image_tags.insert("Primary".to_string(), tag);
+    }
+    let seed = Item {
+        id: series.clone(),
+        name: item.series_name.unwrap_or_default(),
+        kind: "Series".into(),
+        image_tags: (!image_tags.is_empty()).then_some(image_tags),
+        ..Item::default()
+    };
+    (series, seed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use jellyfin_api::ItemQuery;
-    use std::time::{Duration, Instant};
+    use rune::time::Instant;
+    use std::time::Duration;
+
+    #[test]
+    fn an_episode_card_seeds_its_series_not_itself() {
+        let episode = Item {
+            id: "ep-1".into(),
+            name: "Pilot".into(),
+            kind: "Episode".into(),
+            series_id: Some("show".into()),
+            series_name: Some("The Show".into()),
+            series_primary_image_tag: Some("poster-tag".into()),
+            ..Item::default()
+        };
+        let (id, seed) = detail_seed(episode);
+        assert_eq!(id, "show", "the route is the series");
+        assert_eq!(seed.id, "show");
+        assert_eq!(seed.name, "The Show", "the series name, not the episode's");
+        assert_eq!(seed.kind, "Series");
+        assert_eq!(
+            seed.image_tag(jellyfin_api::ImageKind::Primary),
+            Some("poster-tag"),
+            "the series poster the card already drew"
+        );
+    }
+
+    #[test]
+    fn a_movie_card_seeds_itself() {
+        let movie = Item {
+            id: "film".into(),
+            name: "Film".into(),
+            kind: "Movie".into(),
+            overview: Some("A film.".into()),
+            ..Item::default()
+        };
+        let (id, seed) = detail_seed(movie);
+        assert_eq!(id, "film");
+        assert_eq!(seed.name, "Film");
+        assert_eq!(seed.overview.as_deref(), Some("A film."));
+    }
 
     /// End to end against the live server: create a playlist from a real movie's page, see it
     /// in the sidebar list, then delete it again. Ignored by default because it writes.
@@ -978,7 +1089,8 @@ mod tests {
 mod live_tests {
     use super::*;
     use jellyfin_api::ItemQuery;
-    use std::time::{Duration, Instant};
+    use rune::time::Instant;
+    use std::time::Duration;
 
     /// The picker's add path, live: create an empty playlist, add a movie through the same
     /// state method the picker row calls, then read the server and delete the playlist.
@@ -1095,7 +1207,8 @@ mod live_tests {
 mod playlist_removal_tests {
     use super::*;
     use jellyfin_api::ItemQuery;
-    use std::time::{Duration, Instant};
+    use rune::time::Instant;
+    use std::time::Duration;
 
     /// Live: make a two-entry playlist, open it as the playlist page, remove one entry through
     /// the same method the card's × calls, then delete the playlist again.

@@ -4,9 +4,10 @@
 //! answers with a small JSON document. It is the fastest way to fill the connect screen, and it
 //! needs no dependency: `std::net::UdpSocket` and `serde_json` are already here.
 
+use rune::time::Instant;
 use std::collections::HashSet;
 use std::net::{SocketAddr, UdpSocket};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The port Jellyfin's discovery service listens on.
 pub const DISCOVERY_PORT: u16 = 7359;

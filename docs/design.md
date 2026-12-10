@@ -223,6 +223,10 @@ from `MediaSources` with a Details disclosure → one primary button and a Trail
 (clamped, expandable) → for series, season chips
 and virtualized episode rows (with a `Play season` / `Shuffle` pair in the season header; the
 active season chip is accent-filled, not a dark chip with dark text) → cast → **More like this** → collapsed technical info.
+The card that opened the page hands it its item, so the hero draws that copy at once (for an
+episode card, the series name and poster it carries); `/Items/{id}` then fills the overview,
+people, chapters and media sources. The page never waits on a skeleton for data the card already
+had.
 
 **Desktop media controls.** MPRIS2 on the session bus exposes the in-app player to the
 desktop's media widget, `playerctl` and the lock screen: identity, playback status, title,
@@ -614,6 +618,84 @@ stops playback and releases the idle inhibitor. Rune has no Unix signal hook of 
 inhibitor uses `systemd-inhibit` when present and otherwise calls `org.freedesktop.login1.Inhibit`
 through the `zbus` connection the MPRIS service already owns, because the Freedesktop runtime a
 Flatpak runs on does not ship the binary. Neither adds an async runtime, web view or render stack.
+
+**Web target.** `crates/runefin-web` is a `cdylib` with the wasm start function; the application
+itself lives in `crates/runefin/src/lib.rs` and `main.rs` is only the native entrypoint. The same
+`AppSpec`, `view`, `poll` and `on_key` run through Rune's web target (`webgl` fallback and
+`web-video`), one full-window canvas, 1280×720 design points. The app's page is
+`crates/runefin-web/web/index.html` and `scripts/web-build.sh` runs Rune's build with `--no-html`
+and installs it; the page starts the app through the `#[wasm_bindgen(jspi)]` entry, so its task
+work may suspend. wasm-bindgen is pinned to the lock's 0.2.130, and the browser build is
+`default-features = false` on Rune, with `jspi` among the features, so no desktop-only feature is
+compiled in.
+
+The API crates keep one blocking client API and choose the transport at compile time
+(`crates/*/src/http.rs`, seerr's copy included): `ureq` on native, `fetch` awaited on a Rune task
+fiber in the browser, with the same status/body contract. The API crates hold no Rune dependency:
+the app installs `rune::task::can_wait` and `rune::task::wait` into them at startup. Outside task
+work, and in a browser without `WebAssembly.promising` (`start_plain`), a synchronous
+`XMLHttpRequest` is the fallback and blocks the page for its round trip. Downloads' streaming read
+stays native.
+
+`Worker::spawn` and each image request are task work on the web, never inline in a handler.
+Measured with the async path: Home's first content in 0.70–0.91 s, 318–333 frames drawn during
+the load with 0–2 frames of 101–134 ms (blocking images leaves one ~100 ms data/layout frame and
+0.56–0.59 s first content), and 60 fps at rest (§ review
+`docs/research/33-runefin-web-port-2026-12-07.md`).
+
+The web build shares `screens/`, `state/`, `theme.rs`, the image cache and the Jellyfin API.
+`player_web` implements the native player's API over Rune's `web-video`: `start_at` opens an
+`HtmlVideoElement` for the stream URL (the token is in it), waits for the media's facts so an
+unsupported codec fails the way a native start does, and maps position, duration, pause, seek,
+rate and volume; the element's surface is the same `NativeSurface` the OSD already draws.
+A server transcode arrives as HLS, which an `HtmlVideoElement` cannot play, so its URL is
+rewritten to the same transcode as one progressive MP4; a seek beyond 30 s (and an audio-track
+choice) asks the server for a new stream at that position and restarts there, while small steps
+seek in place. Text subtitle cues are drawn
+by the app as on the desktop; PGS/VobSub tracks are listed but marked desktop-only because a
+browser cannot decode them. Live TV's MPEG-TS/HLS tuner stream is refused with an explanation
+(the guide and reminders work); the Seerr companion needs Jellyseerr to allow the page's origin. Playback reporting above it is
+unchanged, so start/progress/stop reach the server. A page can be opened straight onto an item or
+a film with `#runefin://item/<id>` or `#runefin://play/<id>`. Route changes push browser history
+entries, so the browser's Back button steps back through the app (a popstate runs the same Escape
+path); Forward is ignored and the URL stays the page's. The page reflows with the window down to
+Firefox's 500 px minimum, where the hero text column narrows and truncates its title.
+Native-only modules are selected away by target: GStreamer playback, mpv handoff, MPRIS, the
+system tray, the gamepad thread, signal handling, downloads and the on-disk caches. Configuration moves from `~/.config/runefin/config.toml` to `localStorage`
+under the same TOML, and history, resume checkpoints and the Home rails move beside it
+(`runefin.history`, `runefin.positions`, `runefin.home`); the Home snapshot paints the last
+rails after wasm init and the API refreshes them. Downloads keep their manifest in
+`runefin.downloads` and their bytes in the origin's private file system (OPFS): the streamed body
+writes into it with progress, the list survives reloads, and playback opens a blob URL. The image
+disk cache stays native. Settings'
+history clear and the CSV/preferences exports become browser downloads; clearing the site's data
+removes the downloads. The bearer token lives in `localStorage`, which is XSS-exposed where the native
+file is 0600. Jellyfin must allow the page's origin: the server answers
+`Access-Control-Allow-Origin: *` today. The same page can be packaged as a Tizen 9 TV app; that
+engine is Chromium M120, which predates JSPI and the `exnref` exception handling wasm-bindgen's
+JSPI glue uses, so the Tizen package is built without the `jspi` feature and takes the blocking
+transport. `packaging/tizen/` and `docs/research/36-tizen-9-packaging-2026-12-08.md` are the
+package and its limits. A native Tizen target — a .NET shell, a Rune embedded host and AVPlay —
+is proposed separately in `docs/design-tizen-native.md`; it is not part of this contract until its
+Phase 0 (a wgpu surface on the TV's EFL `GLView`) passes.
+
+That page is the slow one, and its cost is request latency, not drawing: a `#runefin://` link
+boot defers Home's rails until the reader goes Home, and the optional side rows of a detail page
+(extras, similar, IMDb, trailers) are skipped (`LEAN_FETCH`), because each request outside task
+work is a blocking XHR. The TV browser decodes HEVC but presents no frame from it (`drawImage`
+and `texImage2D` read black), so `Client::web_device_profile` asks for H.264 at most 1080p and
+8 Mbps, and a 4K HDR film is transcoded. Jellyfin's progressive MP4 emits its first fragment only
+after ~10 s of media, and ffmpeg probes the network-mounted source first, so a transcode from a
+resume point starts in 10–30 s. The detail page therefore negotiates its primary action and warms
+it with a hidden muted video (`state/prefetch_state.rs`), paused at `canplay`; the player opens
+that same URL and PlaySessionId, which starts in 1–2 s once the warm-up finished. A prefetch older
+than 60 s is dropped and the player retries once with a fresh negotiation. A cold
+`#runefin://play/<id>` still pays the whole wait, and the OSD says “Preparing video…” rather than
+a frozen “0%”.
+
+New dependencies, web-only: `wasm-bindgen`, `web-sys` (XHR, storage, video) and `js-sys`, plus
+Rune's `webgl` and `web-video` features. None pulls an async runtime, a web view or a second
+render stack.
 
 ---
 

@@ -1,7 +1,8 @@
 //! The playback session: start mpv on a worker, feed its events into progress reports, and end
 //! with the stop payload that makes Continue Watching truthful.
 
-use std::time::{Duration, Instant};
+use rune::time::Instant;
+use std::time::Duration;
 
 use jellyfin_api::{PlaybackReport, PlaybackStop};
 
@@ -140,9 +141,12 @@ impl State {
 
     fn open_trailer_in_browser(&mut self, url: &str) {
         let message = url.to_string();
+        #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(move || {
             let _ = State::open_url(&message);
         });
+        #[cfg(target_arch = "wasm32")]
+        let _ = State::open_url(&message);
         self.show_toast("Opening the trailer in your browser".to_string());
     }
 
@@ -180,9 +184,9 @@ impl State {
             .unwrap_or(0);
         let session_id = format!(
             "runefin-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            crate::process_tag(),
+            rune::time::SystemTime::now()
+                .duration_since(rune::time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
         );
@@ -215,7 +219,10 @@ impl State {
                     return;
                 };
                 if let Some(reader) = handle.reader.take() {
+                    #[cfg(not(target_arch = "wasm32"))]
                     self.worker.watch_playback(reader, pending.generation);
+                    #[cfg(target_arch = "wasm32")]
+                    let _ = (reader, pending.generation);
                 }
                 let duration = pending.item.runtime_ms();
                 self.playback = Some(PlaybackSession {

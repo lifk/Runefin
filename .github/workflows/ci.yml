@@ -63,6 +63,42 @@ jobs:
       - name: Release build
         run: cargo build --release --locked -p runefin
 
+  web:
+    name: Browser build and size budget
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: wasm-bindgen CLI
+        run: |
+          # The CLI must match the wasm-bindgen the lock resolved.
+          version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock","rb"))["package"] if p["name"] == "wasm-bindgen"))')
+          cargo install wasm-bindgen-cli --version "$version" --locked
+
+      - name: Compile for wasm
+        run: cargo check -p runefin-web --target wasm32-unknown-unknown --locked
+
+      - name: Build and size budget
+        env:
+          # The shipping profile: what Rune's web-build.sh sets, so the budget measures what a
+          # page downloads rather than a debug-info-heavy binary.
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
+          CARGO_PROFILE_RELEASE_STRIP: debuginfo
+        run: |
+          cargo build --release --locked -p runefin-web --target wasm32-unknown-unknown
+          wasm-bindgen --target web --remove-name-section --out-dir target/web \
+            target/wasm32-unknown-unknown/release/runefin_web.wasm
+          scripts/web-size.sh target/web/runefin_web_bg.wasm
+
   hardening:
     name: Publication checks
     runs-on: ubuntu-24.04

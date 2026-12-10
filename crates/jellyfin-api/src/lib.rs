@@ -18,6 +18,9 @@
 //! ```
 
 pub mod client;
+mod http;
+#[cfg(target_arch = "wasm32")]
+pub use http::install_task_wait;
 pub mod models;
 
 pub use client::{

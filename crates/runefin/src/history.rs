@@ -31,24 +31,58 @@ pub fn path() -> Option<PathBuf> {
 
 /// Newest last, capped. A malformed line is skipped rather than hiding the history.
 pub fn load(limit: usize) -> Vec<HistoryEntry> {
-    let Some(path) = path() else {
-        return Vec::new();
-    };
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let mut entries: Vec<HistoryEntry> = text
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect();
-    if entries.len() > limit.max(1) {
-        entries.drain(..entries.len() - limit.max(1));
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut entries = web_entries();
+        if entries.len() > limit.max(1) {
+            entries.drain(..entries.len() - limit.max(1));
+        }
+        entries
     }
-    entries
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let Some(path) = path() else {
+            return Vec::new();
+        };
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Vec::new();
+        };
+        let mut entries: Vec<HistoryEntry> = text
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        if entries.len() > limit.max(1) {
+            entries.drain(..entries.len() - limit.max(1));
+        }
+        entries
+    }
 }
 
 pub fn append(entry: HistoryEntry) {
-    std::thread::spawn(move || {
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::spawn(move || append_now(entry));
+    // A page has no threads; the write fails at once without a filesystem, so it runs here.
+    #[cfg(target_arch = "wasm32")]
+    append_now(entry);
+}
+
+fn append_now(entry: HistoryEntry) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut entries = web_entries();
+        entries.push(entry);
+        // Bound the page's storage: the newest 500 plays is far more than the screen shows.
+        if entries.len() > 500 {
+            entries.drain(..entries.len() - 500);
+        }
+        if let Ok(text) = serde_json::to_string(&entries)
+            && let Some(storage) = web_storage()
+        {
+            let _ = storage.set_item(WEB_KEY, &text);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
         let Some(path) = path() else {
             return;
         };
@@ -68,7 +102,7 @@ pub fn append(entry: HistoryEntry) {
         {
             let _ = writeln!(file, "{line}");
         }
-    });
+    }
 }
 
 /// Letterboxd's import format: `Title,Year,WatchedDate`. Quotes are doubled.
@@ -83,17 +117,22 @@ pub fn export_csv(entries: &[HistoryEntry]) {
             "\"{title}\",{year},{year_of_date:04}-{month:02}-{day:02}\n"
         ));
     }
-    std::thread::spawn(move || {
-        let Some(base) = std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
-        else {
-            return;
-        };
-        let directory = base.join("runefin");
-        let _ = std::fs::create_dir_all(&directory);
-        let _ = std::fs::write(directory.join("letterboxd.csv"), text);
-    });
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::spawn(move || write_csv(text));
+    #[cfg(target_arch = "wasm32")]
+    crate::download_text("letterboxd.csv", "text/csv", &text);
+}
+
+fn write_csv(text: String) {
+    let Some(base) = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+    else {
+        return;
+    };
+    let directory = base.join("runefin");
+    let _ = std::fs::create_dir_all(&directory);
+    let _ = std::fs::write(directory.join("letterboxd.csv"), text);
 }
 
 /// Howard Hinnant's civil-from-days, for the CSV date.
@@ -111,11 +150,35 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 }
 
 pub fn clear() {
-    std::thread::spawn(move || {
-        if let Some(path) = path() {
-            let _ = std::fs::remove_file(path);
-        }
-    });
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::spawn(clear_now);
+    #[cfg(target_arch = "wasm32")]
+    if let Some(storage) = web_storage() {
+        let _ = storage.remove_item(WEB_KEY);
+    }
+}
+
+/// The browser's saved plays, oldest first.
+#[cfg(target_arch = "wasm32")]
+const WEB_KEY: &str = "runefin.history";
+
+#[cfg(target_arch = "wasm32")]
+fn web_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok()?
+}
+
+#[cfg(target_arch = "wasm32")]
+fn web_entries() -> Vec<HistoryEntry> {
+    web_storage()
+        .and_then(|storage| storage.get_item(WEB_KEY).ok().flatten())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn clear_now() {
+    if let Some(path) = path() {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 #[cfg(test)]

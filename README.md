@@ -106,6 +106,40 @@ cargo build --release
 target/release/runefin
 ```
 
+### In a browser (experimental)
+
+The same app builds for the web through Rune's web target:
+
+```sh
+scripts/web-build.sh --out target/web
+python3 scripts/web-serve.py --port 8000 target/web    # then open http://localhost:8000
+```
+
+`scripts/web-serve.py` serves the wasm with its MIME type and compression (18 MB → 4.95 MB
+Brotli, or 6.7 MB gzip); a plain `http.server` sends it uncompressed. For Samsung Tizen 9 TVs,
+`packaging/tizen/build.sh` builds a `.wgt` from the same app with the non-JSPI transport; see
+`packaging/tizen/README.md`.
+
+It needs a Rune checkout beside this repository (or `RUNE_DIR`) and the wasm-bindgen CLI at the
+version in `Cargo.lock` (0.2.130). The page starts the app through Rune's JSPI entry, so requests
+wait without stopping the page; a browser without `WebAssembly.promising` still runs, with
+blocking requests. The browser build browses, searches, opens details and **plays video and
+music**; a page can start a title directly with `#runefin://play/<item-id>` or open it with
+`#runefin://item/<id>`, and the browser's Back button steps back through the app.
+
+The browser owns the decoder: a file it can decode (H.264, VP9, AV1; AAC/MP3/Opus/FLAC)
+direct-plays, and anything else is transcoded progressively. Audio tracks can be switched from
+the player menu (it re-asks the server and resumes); a seek larger than 30 s in a transcode
+restarts it at the target. Text subtitles work, and bitmap subtitles are labelled desktop-only.
+Live TV's guide works, but playback needs HLS, which this build does not include; Seerr requires
+Jellyseerr to allow the page's origin (CORS). History, resume points, preferences and the last
+Home rails persist in the browser's `localStorage`, and downloaded files in the browser's private
+storage (clearing site data removes them); the image cache, MPRIS, the tray and the gamepad are
+desktop-only. Jellyfin must allow the page's origin (CORS). See
+`docs/research/33-runefin-web-port-2026-12-07.md`, the
+[benchmark against jellyfin-web](docs/research/34-runefin-vs-jellyfin-web-benchmark-2026-12-07.md)
+and the [interaction latency report](docs/research/35-interaction-latency-2026-12-07.md).
+
 ## Using it
 
 ```sh

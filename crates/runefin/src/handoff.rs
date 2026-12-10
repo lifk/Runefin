@@ -5,11 +5,12 @@
 //! On Wayland mpv cannot be embedded in our window (mpv #9654), so this is the separate-window
 //! fallback described in `design.md`; the in-app DMA-BUF player is the M5a fork track.
 
+use rune::time::Instant;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::net::{Failure, Stage};
 
@@ -63,8 +64,8 @@ pub fn start(request: &PlayRequest) -> Result<PlaybackHandle, Failure> {
     let socket = std::env::temp_dir().join(format!(
         "runefin-mpv-{}-{}.sock",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        rune::time::SystemTime::now()
+            .duration_since(rune::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0)
     ));

@@ -130,6 +130,14 @@ impl Store {
     /// when the app quit comes back paused at the bytes on disk, and a finished entry whose file
     /// vanished comes back failed, rather than pretending there is something to play.
     pub fn open(root: PathBuf) -> Result<(Store, Vec<Entry>), String> {
+        // A page has no folder to create; its manifest lives in localStorage and its bytes in
+        // OPFS, so opening is just reading the list.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let store = Store { root };
+            return Ok((store.clone(), store.load()));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         std::fs::create_dir_all(&root).map_err(|error| format!("{}: {error}", root.display()))?;
         let store = Store { root };
         let mut entries = store.load();
@@ -166,6 +174,11 @@ impl Store {
     }
 
     fn load(&self) -> Vec<Entry> {
+        #[cfg(target_arch = "wasm32")]
+        let text = web_storage()
+            .and_then(|storage| storage.get_item(WEB_MANIFEST).ok().flatten())
+            .unwrap_or_default();
+        #[cfg(not(target_arch = "wasm32"))]
         let Ok(text) = std::fs::read_to_string(self.manifest_path()) else {
             return Vec::new();
         };
@@ -184,13 +197,31 @@ impl Store {
             version: VERSION,
             entries: entries.to_vec(),
         };
+        #[cfg(target_arch = "wasm32")]
+        {
+            let text = serde_json::to_string(&manifest)
+                .map_err(|error| format!("the download list: {error}"))?;
+            let storage = web_storage().ok_or("no local storage")?;
+            return storage
+                .set_item(WEB_MANIFEST, &text)
+                .map_err(|_| "local storage refused the download list".to_string());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         let text =
             serde_json::to_vec(&manifest).map_err(|error| format!("the download list: {error}"))?;
+        #[cfg(not(target_arch = "wasm32"))]
         let path = self.manifest_path();
+        #[cfg(not(target_arch = "wasm32"))]
         let temporary = path.with_extension("json.part");
-        std::fs::write(&temporary, text)
-            .map_err(|error| format!("{}: {error}", temporary.display()))?;
-        std::fs::rename(&temporary, &path).map_err(|error| format!("{}: {error}", path.display()))
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::fs::write(&temporary, text)
+                .map_err(|error| format!("{}: {error}", temporary.display()))?;
+            std::fs::rename(&temporary, &path)
+                .map_err(|error| format!("{}: {error}", path.display()))
+        }
+        #[cfg(target_arch = "wasm32")]
+        unreachable!()
     }
 
     pub fn file_path(&self, entry: &Entry) -> PathBuf {
@@ -203,18 +234,37 @@ impl Store {
 
     /// Finish a download: the partial file becomes the real one, at its final size.
     pub fn finish(&self, entry: &Entry) -> Result<u64, String> {
-        let part = self.part_path(entry);
-        let file = self.file_path(entry);
-        std::fs::rename(&part, &file).map_err(|error| format!("{}: {error}", part.display()))?;
-        file.metadata()
-            .map(|meta| meta.len())
-            .map_err(|error| format!("{}: {error}", file.display()))
+        // The browser worker writes the finished file directly, so there is nothing to rename.
+        #[cfg(target_arch = "wasm32")]
+        return crate::downloads_web::size(&entry.file)
+            .map_err(|error| format!("the download in browser storage: {error}"));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let part = self.part_path(entry);
+            let file = self.file_path(entry);
+            std::fs::rename(&part, &file)
+                .map_err(|error| format!("{}: {error}", part.display()))?;
+            file.metadata()
+                .map(|meta| meta.len())
+                .map_err(|error| format!("{}: {error}", file.display()))
+        }
     }
 
     /// Delete an entry's bytes. A file already gone is not an error: the entry goes either way.
     pub fn remove(&self, entry: &Entry) {
-        let _ = std::fs::remove_file(self.part_path(entry));
-        let _ = std::fs::remove_file(self.file_path(entry));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let name = entry.file.clone();
+            let _ = rune::task::spawn("runefin-download-remove", move || {
+                crate::downloads_web::remove(&name);
+            });
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = std::fs::remove_file(self.part_path(entry));
+            let _ = std::fs::remove_file(self.file_path(entry));
+        }
     }
 }
 
@@ -222,6 +272,15 @@ impl Store {
 struct Manifest {
     version: u32,
     entries: Vec<Entry>,
+}
+
+/// The browser's manifest key: one JSON document, like the native file.
+#[cfg(target_arch = "wasm32")]
+const WEB_MANIFEST: &str = "runefin.downloads";
+
+#[cfg(target_arch = "wasm32")]
+fn web_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok()?
 }
 
 /// `$XDG_CACHE_HOME/runefin/downloads`, else `~/.cache/runefin/downloads`.
@@ -445,8 +504,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "runefin-downloads-{name}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            rune::time::SystemTime::now()
+                .duration_since(rune::time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
         ));

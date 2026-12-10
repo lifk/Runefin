@@ -122,7 +122,7 @@ mod tests {
             path.display()
         );
         let surface = rune::NativeSurface::new();
-        let started = std::time::Instant::now();
+        let started = rune::time::Instant::now();
         let player =
             crate::player::Player::start(&format!("file://{}", path.display()), surface, None)
                 .expect("the cached trailer plays");

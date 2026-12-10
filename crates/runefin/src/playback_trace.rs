@@ -15,9 +15,9 @@ use gstreamer::prelude::*;
 /// Wall-clock microseconds from a monotonic clock. The sink renders on GStreamer's streaming
 /// thread, so the gap between two `render` calls is the decoder/sink pacing, not the UI's.
 pub fn now_us() -> u64 {
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    static START: std::sync::OnceLock<rune::time::Instant> = std::sync::OnceLock::new();
     START
-        .get_or_init(std::time::Instant::now)
+        .get_or_init(rune::time::Instant::now)
         .elapsed()
         .as_micros() as u64
 }

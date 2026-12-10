@@ -505,8 +505,8 @@ const SLICES: usize = 12;
 const CHANNEL_LABEL_W: f32 = 168.0;
 
 fn now_seconds() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    rune::time::SystemTime::now()
+        .duration_since(rune::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0)
 }

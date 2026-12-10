@@ -1,10 +1,18 @@
 //! The in-app GStreamer session: starts the player on a worker, polls its clock, and reports
 //! the same start/progress/stop lifecycle as the mpv fallback.
 
-use std::time::{Duration, Instant};
+use rune::time::Instant;
+use std::time::Duration;
 
-use jellyfin_api::{Client, PlaybackInfoRequest, PlaybackInfoResponse, PlaybackReport, SortBy};
+use jellyfin_api::{Client, PlaybackInfoRequest, PlaybackReport, SortBy};
 
+#[cfg(test)]
+use super::playback_choice::url_starts_at;
+pub(super) use super::playback_choice::{
+    choose_playback, item_is_dolby_vision, resume_notice, resume_target, session_duration_ms,
+    transcode_position_base,
+};
+use super::prefetch_state::forget_prefetch_video;
 use super::*;
 use crate::player::{AudioOutput, Player};
 
@@ -13,7 +21,7 @@ const SPEEDS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
 /// The channel count to offer the server for a transcode. Passthrough needs 5.1 even when the
 /// local downmix preference is on, because the downmix filter is bypassed.
-fn requested_audio_channels(passthrough: bool, downmix: bool) -> Option<i32> {
+pub(super) fn requested_audio_channels(passthrough: bool, downmix: bool) -> Option<i32> {
     if passthrough {
         Some(6)
     } else if downmix {
@@ -104,192 +112,12 @@ pub struct InAppSession {
     pub position_calibrated: bool,
 }
 
-/// A Dolby Vision source, by the server's own range label.
-fn item_is_dolby_vision(item: &Item) -> bool {
-    item.media_sources
-        .iter()
-        .flat_map(|source| source.media_streams.iter())
-        .filter(|stream| stream.kind == "Video")
-        .filter_map(|stream| stream.video_range.as_deref())
-        .any(|range| {
-            let range = range.to_ascii_lowercase();
-            range.contains("dovi") || range.contains("dolby")
-        })
-}
-
-/// Why the server is converting: the chosen cap is the most useful fact, then the codec and
-/// container the device profile refused. The quality panel shows this verbatim.
-fn transcode_reason(
-    source: &jellyfin_api::PlaybackMediaSource,
-    max_bitrate: Option<i64>,
-) -> String {
-    if let Some(cap) = max_bitrate
-        && let Some(bitrate) = source.bitrate
-        && bitrate > cap
-    {
-        return format!(
-            "The {} Mbps cap is below this file's {} Mbps.",
-            cap / 1_000_000,
-            bitrate / 1_000_000
-        );
-    }
-    let codec = source
-        .media_streams
-        .iter()
-        .find(|stream| stream.kind == "Video")
-        .and_then(|stream| stream.codec.as_deref());
-    let container = source.container.as_deref().unwrap_or("file");
-    match codec {
-        Some(codec) => format!("The device profile cannot direct-play {codec} in {container}."),
-        None => format!("The device profile cannot direct-play this {container} file."),
-    }
-}
-
-/// The offset to add to a transcoded stream's clock so it reads in file time. A stream that
-/// starts at the resume point but reports zero needs the resume point added; one that carries
-/// the file's own timestamps needs nothing.
-fn transcode_position_base(raw_ms: i64, expected_ms: i64) -> i64 {
-    if raw_ms > 0 && raw_ms + 2_000 < expected_ms {
-        expected_ms
-    } else {
-        0
-    }
-}
-
 impl InAppSession {
     /// Seek in file time. A stream whose timeline starts at the resume point needs the base
     /// removed before the pipeline sees it.
     pub(super) fn seek_to(&self, target_ms: i64) {
         self.player.seek_ms(target_ms - self.position_base_ms);
     }
-}
-
-/// Whether the server's transcoding URL already carries the requested start. Jellyfin writes
-/// `StartTimeTicks`; a URL without it transcodes from the file's beginning, so the picture
-/// must be seeked after the first frame or the resume clock would be a lie.
-fn url_starts_at(url: &str, start_ms: i64) -> bool {
-    if start_ms <= 0 {
-        return true;
-    }
-    let lower = url.to_ascii_lowercase();
-    let Some(at) = lower
-        .find("starttimeticks=")
-        .or_else(|| lower.find("startticks="))
-    else {
-        return false;
-    };
-    let value = url[at..]
-        .split_once('=')
-        .map(|(_, value)| value)
-        .unwrap_or_default()
-        .split('&')
-        .next()
-        .unwrap_or_default();
-    value.parse::<i64>().is_ok_and(|ticks| {
-        (ticks - start_ms.saturating_mul(jellyfin_api::TICKS_PER_MS)).abs()
-            <= 2_000 * jellyfin_api::TICKS_PER_MS
-    })
-}
-
-/// The session's length, for clamping a second sync window to the file.
-fn session_duration_ms(state: &State) -> i64 {
-    state
-        .in_app
-        .as_ref()
-        .and_then(|session| session.duration_ms)
-        .unwrap_or(0)
-}
-
-/// Where the pipeline should start: the resume point, unless the negotiated source already
-/// begins there (a transcode URL that carries `StartTimeTicks`).
-fn resume_target(method: &'static str, url: &str, start_ms: i64) -> Option<i64> {
-    let needs_seek = start_ms > 0 && (method != "Transcode" || !url_starts_at(url, start_ms));
-    needs_seek.then_some(start_ms)
-}
-
-/// The start worker's answer as the session wants it: the position the first picture shows, and
-/// the reason it is not the resume point when it could not be reached.
-fn resume_notice(
-    started_ms: Option<i64>,
-    resume_at: Option<i64>,
-    notice: Option<String>,
-) -> (Option<i64>, Option<String>) {
-    match (started_ms, resume_at) {
-        (Some(started), _) => (Some(started), notice),
-        (None, Some(target)) => (
-            Some(0),
-            Some(format!(
-                "Could not resume at {}; starting from the beginning.",
-                crate::detail::format_time(target)
-            )),
-        ),
-        (None, None) => (None, notice),
-    }
-}
-
-/// Pick the URL and the method the server offered. Direct play wins unless the reader capped
-/// the bitrate below the file's own or the server says the profile cannot play it.
-fn choose_playback(
-    client: &Client,
-    response: Option<&PlaybackInfoResponse>,
-    source_id: Option<&str>,
-    max_bitrate: Option<i64>,
-    fallback: &str,
-) -> (String, &'static str, Option<String>, Option<String>) {
-    let Some(response) = response else {
-        return (
-            fallback.to_string(),
-            "DirectPlay",
-            None,
-            Some("PlaybackInfo failed; playing the file directly.".into()),
-        );
-    };
-    let source = source_id
-        .and_then(|id| response.media_sources.iter().find(|source| source.id == id))
-        .or_else(|| response.media_sources.first());
-    let Some(source) = source else {
-        return (
-            fallback.to_string(),
-            "DirectPlay",
-            None,
-            Some("PlaybackInfo returned no source; playing the file directly.".into()),
-        );
-    };
-    let play_session = response
-        .play_session_id
-        .clone()
-        .or_else(|| source.play_session_id.clone());
-    let capped = max_bitrate.is_some_and(|cap| source.bitrate.is_some_and(|bitrate| bitrate > cap));
-    if source.supports_direct_play && !capped {
-        return (fallback.to_string(), "DirectPlay", play_session, None);
-    }
-    if !source.supports_direct_play
-        && source.supports_direct_stream
-        && let Some(url) = &source.direct_stream_url
-    {
-        return (
-            client.authed_url(url),
-            "DirectStream",
-            play_session,
-            Some("The server is copying the video and converting its audio or subtitles.".into()),
-        );
-    }
-    if source.supports_transcoding
-        && let Some(url) = &source.transcoding_url
-    {
-        return (
-            client.authed_url(url),
-            "Transcode",
-            play_session,
-            Some(transcode_reason(source, max_bitrate)),
-        );
-    }
-    (
-        fallback.to_string(),
-        "DirectPlay",
-        None,
-        Some("The server offered no playable URL; playing the file directly.".into()),
-    )
 }
 
 impl State {
@@ -781,9 +609,9 @@ impl State {
         self.in_app_volume = self.config.volume.unwrap_or(1.0).clamp(0.0, 2.0);
         let session_id = format!(
             "runefin-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            crate::process_tag(),
+            rune::time::SystemTime::now()
+                .duration_since(rune::time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
         );
@@ -887,15 +715,25 @@ impl State {
                     });
             }
         }
+        // A browser switches audio by asking the server for the stream with that track; the
+        // choice applies only to the item it was made for.
+        let audio_index = self
+            .in_app_audio_for
+            .as_deref()
+            .filter(|id| *id == item.id)
+            .and(self.in_app_audio_index);
         let playback_request = client
             .as_ref()
             .and_then(|client| client.user_id())
             .map(|user_id| PlaybackInfoRequest {
                 user_id: user_id.to_string(),
                 start_time_ticks: start_ms.saturating_mul(jellyfin_api::TICKS_PER_MS),
+                #[cfg(target_arch = "wasm32")]
+                max_streaming_bitrate: quality.max_bitrate().or(Some(8_000_000)),
+                #[cfg(not(target_arch = "wasm32"))]
                 max_streaming_bitrate: quality.max_bitrate(),
                 media_source_id: source.clone(),
-                audio_stream_index: None,
+                audio_stream_index: audio_index,
                 subtitle_stream_index: None,
                 max_audio_channels: requested_audio_channels(
                     self.audio_passthrough,
@@ -906,6 +744,9 @@ impl State {
                 enable_transcoding: true,
                 allow_video_stream_copy: true,
                 allow_audio_stream_copy: true,
+                #[cfg(target_arch = "wasm32")]
+                device_profile: Client::web_device_profile(),
+                #[cfg(not(target_arch = "wasm32"))]
                 device_profile: Client::device_profile(),
             });
         let fallback = url.clone();
@@ -916,6 +757,20 @@ impl State {
         } else {
             AudioOutput::Decoded
         };
+        // The detail page may already have negotiated and preloaded this exact item. Using its
+        // URL and session attaches the playing element to the warming transcode instead of
+        // asking the server to start a second one.
+        let prefetched = self.prefetched_playback.take().filter(|prefetched| {
+            prefetched.item_id == item.id
+                && (prefetched.start_ms - start_ms).abs() <= 4_000
+                && prefetched.at.elapsed() < Duration::from_secs(60)
+        });
+        if prefetched.is_none() {
+            // The transcode may have been killed while the reader sat on the page, or the page
+            // was left before the answer landed. Either way its element must not keep playing
+            // behind the real one.
+            self.forget_prefetch();
+        }
         self.in_app_start.request(
             (
                 client,
@@ -928,23 +783,83 @@ impl State {
                 waker,
                 start_ms,
                 audio,
+                audio_index,
+                prefetched,
             ),
-            |(client, item_id, source, request, cap, fallback, surface, waker, start_ms, audio)| {
-                let negotiated = match (client.as_ref(), request.as_ref()) {
-                    (Some(client), Some(request)) => client.playback_info(&item_id, request).ok(),
-                    _ => None,
+            |(
+                client,
+                item_id,
+                source,
+                request,
+                cap,
+                fallback,
+                surface,
+                waker,
+                start_ms,
+                audio,
+                _audio_index,
+                prefetched,
+            )| {
+                let negotiated = if prefetched.is_none() {
+                    match (client.as_ref(), request.as_ref()) {
+                        (Some(client), Some(request)) => {
+                            client.playback_info(&item_id, request).ok()
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
                 };
-                // A file on this device is the thing to play: no server has to choose a source.
-                let (url, method, play_session_id, notice) = match client.as_ref() {
-                    Some(client) => choose_playback(
-                        client,
-                        negotiated.as_ref(),
-                        source.as_deref(),
-                        cap,
-                        &fallback,
-                    ),
-                    None => (fallback.clone(), "DirectPlay", None, None),
+                // A prefetched transcode is already warming; a file on this device is the thing
+                // to play; otherwise the server chooses a source.
+                let prefetch_used = prefetched.is_some();
+                let (url, method, play_session_id, notice) = if let Some(prefetched) = prefetched {
+                    (
+                        prefetched.url,
+                        prefetched.method,
+                        prefetched.play_session_id,
+                        None,
+                    )
+                } else {
+                    match client.as_ref() {
+                        Some(client) => choose_playback(
+                            client,
+                            negotiated.as_ref(),
+                            source.as_deref(),
+                            cap,
+                            &fallback,
+                        ),
+                        None => {
+                            // A downloaded file lives in OPFS; its bytes need a blob URL the media
+                            // element can open. Resolving one is a browser promise, and this
+                            // closure already runs in task work.
+                            #[cfg(target_arch = "wasm32")]
+                            {
+                                if fallback.starts_with("file://") {
+                                    match crate::downloads_web::blob_url_path(&fallback) {
+                                        Some(url) => (url, "DirectPlay", None, None),
+                                        None => {
+                                            return Err(Failure {
+                                                stage: Stage::Player,
+                                                message:
+                                                    "That download is no longer in browser storage."
+                                                        .into(),
+                                            });
+                                        }
+                                    }
+                                } else {
+                                    (fallback.clone(), "DirectPlay", None, None)
+                                }
+                            }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            (fallback.clone(), "DirectPlay", None, None)
+                        }
+                    }
                 };
+                // A browser cannot play the HLS a transcode produces; the same transcode as one
+                // progressive MP4 plays in every browser.
+                #[cfg(target_arch = "wasm32")]
+                let url = crate::player::browser_url(&url, start_ms);
                 let resume_at = resume_target(method, &url, start_ms);
                 match Player::start_at_with_audio(
                     &url,
@@ -954,8 +869,21 @@ impl State {
                     audio,
                 ) {
                     Ok(started) => {
+                        // The prefetch and the player share one transcode: the hidden element
+                        // only has to live until the player has opened the same URL.
+                        forget_prefetch_video();
                         let (started_ms, notice) =
                             resume_notice(started.started_ms, resume_at, notice);
+                        // A transcode stream already begins where the server was asked to
+                        // start, so its element timeline is zero-based: keep the requested
+                        // position as the session's file position (the transcode calibration
+                        // then adds the base to every clock reading).
+                        #[cfg(target_arch = "wasm32")]
+                        let started_ms = if resume_at.is_none() && start_ms > 0 {
+                            Some(start_ms)
+                        } else {
+                            started_ms
+                        };
                         Ok(InAppStart {
                             player: started.player,
                             method,
@@ -965,19 +893,27 @@ impl State {
                         })
                     }
                     Err(first) => {
+                        forget_prefetch_video();
                         // A direct play that produced no frame is worth one more try through the
                         // server's transcoder: it can tone-map or re-encode whatever the local
                         // pipeline could not open (a Dolby Vision mp4, for example) instead of
-                        // sending the item to the mpv fallback.
+                        // sending the item to the mpv fallback. A prefetched transcode can have
+                        // been killed for idling while the reader sat on the page, and a fresh
+                        // negotiation is then the only way to a working stream.
                         let direct = method == "DirectPlay" || method == "DirectStream";
-                        let Some(retry) = request.as_ref().filter(|_| direct).map(|request| {
-                            let mut retry = request.clone();
-                            retry.enable_direct_play = false;
-                            retry.enable_direct_stream = false;
-                            retry.enable_transcoding = true;
-                            retry.max_streaming_bitrate = Some(8_000_000);
-                            retry
-                        }) else {
+                        let stale_prefetch = prefetch_used && method == "Transcode";
+                        let Some(retry) = request
+                            .as_ref()
+                            .filter(|_| direct || stale_prefetch)
+                            .map(|request| {
+                                let mut retry = request.clone();
+                                retry.enable_direct_play = false;
+                                retry.enable_direct_stream = false;
+                                retry.enable_transcoding = true;
+                                retry.max_streaming_bitrate = Some(8_000_000);
+                                retry
+                            })
+                        else {
                             return Err(Failure {
                                 stage: Stage::Player,
                                 message: format!("{method}: {first}"),
@@ -1004,18 +940,30 @@ impl State {
                             None,
                             &fallback,
                         );
+                        #[cfg(target_arch = "wasm32")]
+                        let url = crate::player::browser_url(&url, start_ms);
                         let resume_at = resume_target(method, &url, start_ms);
                         match Player::start_at_with_audio(&url, surface, waker, resume_at, audio) {
                             Ok(started) => {
                                 let (started_ms, notice) = resume_notice(
                                     started.started_ms,
                                     resume_at,
-                                    Some(
+                                    Some(if direct {
                                         "Direct play produced no frames; the server is \
                                          transcoding this item."
-                                            .into(),
-                                    ),
+                                            .to_string()
+                                    } else {
+                                        "The prepared stream expired; the server is preparing \
+                                         it again."
+                                            .to_string()
+                                    }),
                                 );
+                                #[cfg(target_arch = "wasm32")]
+                                let started_ms = if resume_at.is_none() && start_ms > 0 {
+                                    Some(start_ms)
+                                } else {
+                                    started_ms
+                                };
                                 Ok(InAppStart {
                                     player: started.player,
                                     method,
@@ -1642,6 +1590,22 @@ impl State {
 
     /// Jump to a chapter start. The list stays open, so stepping through chapters is one click
     /// each and the current chapter highlight follows the playhead.
+    /// A progressive transcode can only seek inside what the server has already encoded, so a
+    /// big jump asks for a new stream at the target. A small step stays local and keeps the
+    /// picture.
+    #[cfg(target_arch = "wasm32")]
+    fn restart_transcode_for_seek(&mut self, target_ms: i64) -> bool {
+        let Some(session) = &self.in_app else {
+            return false;
+        };
+        if session.play_method != "Transcode" || (target_ms - session.position_ms).abs() <= 30_000 {
+            return false;
+        }
+        let (item, paused) = (session.item.clone(), session.paused);
+        self.play_in_app_at(item, Some(target_ms.max(0)), paused);
+        true
+    }
+
     pub fn seek_in_app_chapter(&mut self, at: usize) {
         self.show_in_app_osd();
         let Some(start) = self
@@ -1652,8 +1616,15 @@ impl State {
         else {
             return;
         };
+        let target = self.in_app.as_ref().map_or(start, |session| {
+            start.clamp(0, session.duration_ms.unwrap_or(start))
+        });
+        #[cfg(target_arch = "wasm32")]
+        if self.restart_transcode_for_seek(target) {
+            self.osd_hide_at = None;
+            return;
+        }
         if let Some(session) = &mut self.in_app {
-            let target = start.clamp(0, session.duration_ms.unwrap_or(start));
             session.seek_to(target);
             session.position_ms = target;
             session.seek_hold = Some((target, Instant::now()));
@@ -2382,6 +2353,19 @@ impl State {
         self.in_app_container = None;
         self.in_app_stats = false;
         self.in_app_audio_chosen = true;
+        // An `HtmlVideoElement` cannot switch an embedded track. Ask the server for the same
+        // item with the chosen track and come back at the same position; the OSD stays open
+        // through the restart.
+        #[cfg(target_arch = "wasm32")]
+        if let Some(session) = &self.in_app {
+            let item = session.item.clone();
+            let position = session.position_ms;
+            let paused = session.paused;
+            self.in_app_audio_for = Some(item.id.clone());
+            self.in_app_audio_index = Some(ordinal);
+            self.play_in_app_at(item, Some(position), paused);
+            return;
+        }
         if let Some(session) = &self.in_app {
             session.player.select_audio(ordinal);
         }
@@ -2432,8 +2416,15 @@ impl State {
     /// a distance.
     pub fn seek_in_app_to(&mut self, position_ms: i64) {
         self.show_in_app_osd();
+        let target = self.in_app.as_ref().map_or(position_ms, |session| {
+            position_ms.clamp(0, session.duration_ms.unwrap_or(position_ms))
+        });
+        #[cfg(target_arch = "wasm32")]
+        if self.restart_transcode_for_seek(target) {
+            self.osd_hide_at = None;
+            return;
+        }
         if let Some(session) = &mut self.in_app {
-            let target = position_ms.clamp(0, session.duration_ms.unwrap_or(position_ms));
             session.seek_to(target);
             session.position_ms = target;
             session.seek_hold = Some((target, Instant::now()));
@@ -2445,8 +2436,15 @@ impl State {
 
     pub fn seek_in_app(&mut self, delta_ms: i64) {
         self.show_in_app_osd();
+        let target = self
+            .in_app
+            .as_ref()
+            .map_or(0, |session| (session.position_ms + delta_ms).max(0));
+        #[cfg(target_arch = "wasm32")]
+        if self.restart_transcode_for_seek(target) {
+            return;
+        }
         if let Some(session) = &mut self.in_app {
-            let target = (session.position_ms + delta_ms).max(0);
             session.seek_to(target);
             session.position_ms = target;
             session.seek_hold = Some((target, Instant::now()));
@@ -2632,9 +2630,18 @@ impl State {
     pub fn finish_in_app_scrub(&mut self, fraction: f32, cancelled: bool) {
         if let Some(session) = &mut self.in_app {
             session.scrub_ms = None;
-            if !cancelled {
+        }
+        if !cancelled {
+            let target = self.in_app.as_ref().map_or(0, |session| {
                 let duration = session.duration_ms.unwrap_or(0).max(1) as f32;
-                let target = (duration * fraction.clamp(0.0, 1.0)) as i64;
+                (duration * fraction.clamp(0.0, 1.0)) as i64
+            });
+            #[cfg(target_arch = "wasm32")]
+            if self.restart_transcode_for_seek(target) {
+                self.osd_hide_at = Some(Instant::now() + Duration::from_secs(3));
+                return;
+            }
+            if let Some(session) = &mut self.in_app {
                 session.seek_to(target);
                 session.position_ms = target;
                 session.seek_hold = Some((target, Instant::now()));
@@ -2645,6 +2652,7 @@ impl State {
     }
 
     pub fn stop_in_app(&mut self) {
+        self.forget_prefetch();
         self.cancel_subtitle_sync();
         if let Some(session) = &self.in_app
             && session.position_ms > 0
@@ -2815,8 +2823,8 @@ fn history_entry(session: &InAppSession) -> Option<crate::history::HistoryEntry>
         series_name: session.item.series_name.clone(),
         year: session.item.production_year,
         played_ms: played,
-        at: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        at: rune::time::SystemTime::now()
+            .duration_since(rune::time::UNIX_EPOCH)
             .map_or(0, |duration| duration.as_secs() as i64),
     })
 }
@@ -2880,8 +2888,8 @@ pub fn is_playable(item: &Item) -> bool {
 /// Shuffle without a dependency: a xorshift seeded from the clock. The order only has to be
 /// unpredictable, not cryptographically random, and a repeat run should differ.
 fn shuffle_items(items: &mut [Item]) {
-    let mut seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let mut seed = rune::time::SystemTime::now()
+        .duration_since(rune::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos() as u64)
         .unwrap_or(0x9e37_79b9_7f4a_7c15)
         | 1;
@@ -2907,7 +2915,9 @@ mod tests {
     }
 
     use super::*;
-    use std::time::{Duration, Instant};
+    use jellyfin_api::PlaybackInfoResponse;
+    use rune::time::Instant;
+    use std::time::Duration;
 
     fn source() -> jellyfin_api::PlaybackMediaSource {
         jellyfin_api::PlaybackMediaSource {

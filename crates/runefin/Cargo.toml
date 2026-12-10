@@ -7,6 +7,12 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+default = []
+# Web: JSPI task fibers. Off for a browser without WebAssembly.promising (Tizen 9's Chromium
+# M120): requests then take the blocking XHR path and task work runs in timer slices.
+jspi = ["rune/jspi"]
+
 [dependencies]
 jellyfin-api = { path = "../jellyfin-api" }
 seerr-api = { path = "../seerr-api" }
@@ -20,24 +26,34 @@ serde_json = "1"
 libbitsub-core = "1.13.2"
 # IMDb's public ratings dataset is a gzipped TSV; built into a small sorted index once.
 flate2 = "1"
-# In-app playback: GStreamer owns demux/decode/clock; see design-player.md §3.3.
+toml = "0.8"
+# D5: the access token is a bearer credential; wipe the heap copy when the session ends.
+zeroize = "1"
+
+[lints]
+workspace = true
+
+# Native: playback (GStreamer), the desktop's D-Bus services, the gamepad, signals and the
+# native run loop. The browser build gets the same library without any of them.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 gstreamer = "0.25"
 gstreamer-app = "0.25"
 gstreamer-base = "0.25"
 gstreamer-video = { version = "0.25", features = ["v1_18"] }
 gstreamer-allocators = "0.25"
-toml = "0.8"
-# D5: the access token is a bearer credential; wipe the heap copy when the session ends.
-zeroize = "1"
 # Pinned on purpose (see the workspace Cargo.toml). `dev` moves ~100 commits a day; a floating
 # dep means a red build nobody changed.
 zbus = { version = "6", default-features = false, features = ["tokio", "service"] }
 tokio = { version = "1", features = ["rt", "net", "time"] }
-rune = { git = "https://github.com/lifk/rune", rev = "b9c91a78b08bf02d415eb6c9d9fb92df05e8110e", default-features = false, features = ["embedded-fonts", "svg", "dbus", "accessibility", "x11", "wayland-csd-frame"] }
 gilrs = "0.11.2"
 # A Steam "Exit game" (and Ctrl+C in a terminal) sends SIGTERM/SIGINT, which would bypass every
 # save and playback-stop path. signal-hook turns both into the app's own quit; see design.md §7.
 signal-hook = "0.3"
+rune = { git = "https://github.com/lifk/rune", rev = "f9aa9b0a4b83dc5f7d3e751271ce98902969ae06", default-features = false, features = ["embedded-fonts", "svg", "dbus", "accessibility", "x11", "wayland-csd-frame"] }
 
-[lints]
-workspace = true
+# Web: the same views through WebGL2/WebGPU; the browser owns networking, storage and video.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rune = { git = "https://github.com/lifk/rune", rev = "f9aa9b0a4b83dc5f7d3e751271ce98902969ae06", default-features = false, features = ["embedded-fonts", "svg", "accessibility", "webgl", "web-video"] }
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Blob", "Document", "Element", "File", "FileSystemDirectoryHandle", "FileSystemFileHandle", "FileSystemGetDirectoryOptions", "FileSystemGetFileOptions", "FileSystemWritableFileStream", "Headers", "History", "HtmlAnchorElement", "HtmlElement", "HtmlVideoElement", "Location", "MediaError", "Navigator", "Event", "PopStateEvent", "ReadableStream", "ReadableStreamDefaultReader", "Request", "RequestInit", "Response", "Storage", "StorageManager", "Url", "Window", "WritableStream"] }

@@ -5,7 +5,8 @@
 //! player), B and Back are Escape, Start is the context key (card menu; the player's gear), and
 //! LB/RB are Shift+Tab/Tab between focus groups. `RUNEFIN_GAMEPAD=0` disables the thread.
 
-use std::time::{Duration, Instant};
+use rune::time::Instant;
+use std::time::Duration;
 
 use gilrs::{Axis, Button, EventType, Gilrs};
 use rune::{AppHandle, Key, KeyEvent, Mods};

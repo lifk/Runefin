@@ -1108,9 +1108,12 @@ pub(super) fn settings_screen(s: &State) -> El {
                         .cursor(rune::Cursor::Pointer)
                         .on_press(|s: &mut State| {
                             let _ = s;
+                            #[cfg(not(target_arch = "wasm32"))]
                             std::thread::spawn(|| {
                                 let _ = State::open_url("https://www.omdbapi.com/apikey.aspx");
                             });
+                            #[cfg(target_arch = "wasm32")]
+                            let _ = State::open_url("https://www.omdbapi.com/apikey.aspx");
                         }),
                 ),
         );
@@ -1461,81 +1464,15 @@ pub(super) fn settings_screen(s: &State) -> El {
         .shadow(1.0, 2.0, t.shadow)
         .shadow(6.0, 18.0, t.shadow_soft)
         .child(
-            text("Downloads are copies of your own files, kept under this folder. Leave the field empty for the default.")
+            text(if cfg!(target_arch = "wasm32") {
+                "Downloads are copied into this browser's private storage, so they play without the server."
+            } else {
+                "Downloads are copies of your own files, kept under this folder. Leave the field empty for the default."
+            })
                 .font(type_::meta())
                 .color(t.text_secondary),
         )
-        .child(
-            row()
-                .key("setting-downloads-path-row")
-                .w_full()
-                .gap(10.0)
-                .items_center()
-                .focus_group()
-                .child(
-                    text("Folder")
-                        .font(type_::label())
-                        .color(t.text_secondary)
-                        .w(110.0),
-                )
-                .child(
-                    el().grow(1.0).min_w(0.0).child(arrows_leave(
-                        text_input(&s.downloads_path, type_::body())
-                            .key("setting-downloads-path")
-                            .label("Downloads folder")
-                            .role("textbox")
-                            .single_line()
-                            .w_full()
-                            .padding(6.0)
-                            .radius(7.0)
-                            .fill(t.bg)
-                            .outline(1.0, 0.0, t.card_border)
-                            .color(t.text)
-                            .on_edit(|s: &mut State| &mut s.downloads_path)
-                            .on_submit(|s: &mut State, _tx| {
-                                s.keyboard_enter_open("setting-downloads-path");
-                            }),
-                    )),
-                )
-        )
-        // Beside a text field the arrows belong to the caret, so the button that applies it
-        // sits under the field: Down (or Tab) from the field reaches it.
-        .child(
-            row()
-                .key("setting-downloads-path-actions")
-                .w_full()
-                .gap(10.0)
-                .items_center()
-                .focus_group()
-                .child(
-                    el().key("setting-downloads-path-apply")
-                        .role("button")
-                        .label("Use this folder")
-                        .h(32.0)
-                        .px(12.0)
-                        .radius(8.0)
-                        .center()
-                        .fill(t.bg)
-                        .outline(1.0, 0.0, t.card_border)
-                        .hover(t.hover)
-                        .motion(crate::theme::motion::CONTROL)
-                        .focusable(true)
-                        .focus_visual(2.0)
-                        .press_scale(0.97)
-                        .child(
-                            text("Use this folder")
-                                .font(type_::label())
-                                .color(t.text),
-                        )
-                        .cursor(rune::Cursor::Pointer)
-                        .on_press(|s: &mut State| s.apply_downloads_path()),
-                )
-                .child(
-                    text("Existing downloads stay in the old folder.")
-                        .font(type_::caption())
-                        .color(t.text_secondary),
-                ),
-        )
+        .child(downloads_path_controls(s, &t))
         .child(
             row()
                 .key("setting-download-quality")
@@ -1922,4 +1859,97 @@ pub(super) fn settings_screen(s: &State) -> El {
         .child(settings_nav(&t))
         .child(el().w(1.0).h_full().fill(t.separator))
         .child(content)
+}
+/// The folder controls, native only: a page has no folder to choose, and its files live in the
+/// origin's private storage.
+fn downloads_path_controls(s: &State, t: &tok::Theme) -> El {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = s;
+        col()
+            .key("setting-downloads-storage")
+            .w_full()
+            .gap(4.0)
+            .child(
+                text("Browser storage")
+                    .font(type_::label())
+                    .color(t.text_secondary),
+            )
+            .child(
+                text("Clearing this site's data removes the downloads.")
+                    .font(type_::caption())
+                    .color(t.text_secondary),
+            )
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        col()
+            .w_full()
+            .gap(10.0)
+            .child(
+                row()
+                    .key("setting-downloads-path-row")
+                    .w_full()
+                    .gap(10.0)
+                    .items_center()
+                    .focus_group()
+                    .child(
+                        text("Folder")
+                            .font(type_::label())
+                            .color(t.text_secondary)
+                            .w(110.0),
+                    )
+                    .child(
+                        el().grow(1.0).min_w(0.0).child(arrows_leave(
+                            text_input(&s.downloads_path, type_::body())
+                                .key("setting-downloads-path")
+                                .label("Downloads folder")
+                                .role("textbox")
+                                .single_line()
+                                .w_full()
+                                .padding(6.0)
+                                .radius(7.0)
+                                .fill(t.bg)
+                                .outline(1.0, 0.0, t.card_border)
+                                .color(t.text)
+                                .on_edit(|s: &mut State| &mut s.downloads_path)
+                                .on_submit(|s: &mut State, _tx| {
+                                    s.keyboard_enter_open("setting-downloads-path");
+                                }),
+                        )),
+                    ),
+            )
+            .child(
+                row()
+                    .key("setting-downloads-path-actions")
+                    .w_full()
+                    .gap(10.0)
+                    .items_center()
+                    .focus_group()
+                    .child(
+                        el().key("setting-downloads-path-apply")
+                            .role("button")
+                            .label("Use this folder")
+                            .h(32.0)
+                            .px(12.0)
+                            .radius(8.0)
+                            .center()
+                            .fill(t.bg)
+                            .outline(1.0, 0.0, t.card_border)
+                            .hover(t.hover)
+                            .motion(crate::theme::motion::CONTROL)
+                            .focusable(true)
+                            .focus_visual(2.0)
+                            .press_scale(0.97)
+                            .child(text("Use this folder").font(type_::label()).color(t.text))
+                            .cursor(rune::Cursor::Pointer)
+                            .on_press(|s: &mut State| s.apply_downloads_path()),
+                    )
+                    .child(
+                        text("Existing downloads stay in the old folder.")
+                            .font(type_::caption())
+                            .color(t.text_secondary),
+                    ),
+            )
+    }
 }

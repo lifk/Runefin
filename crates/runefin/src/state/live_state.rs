@@ -52,8 +52,8 @@ pub fn live_zap_index(at: usize, len: usize, delta: isize) -> usize {
 }
 
 fn now_seconds() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    rune::time::SystemTime::now()
+        .duration_since(rune::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0)
 }
@@ -74,15 +74,21 @@ pub fn due_live_reminders(
 /// A desktop notification through the session helper. Spawned so a slow or missing
 /// `notify-send` can never hold a frame; the in-app toast is the guaranteed path.
 fn notify_desktop(summary: &str, body: &str) {
-    let summary = summary.to_string();
-    let body = body.to_string();
-    std::thread::spawn(move || {
-        let _ = std::process::Command::new("notify-send")
-            .arg("--app-name=Runefin")
-            .arg(summary)
-            .arg(body)
-            .status();
-    });
+    // A page has no desktop notification daemon to call.
+    #[cfg(target_arch = "wasm32")]
+    let _ = (summary, body);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let summary = summary.to_string();
+        let body = body.to_string();
+        std::thread::spawn(move || {
+            let _ = std::process::Command::new("notify-send")
+                .arg("--app-name=Runefin")
+                .arg(summary)
+                .arg(body)
+                .status();
+        });
+    }
 }
 
 impl State {
@@ -328,6 +334,16 @@ impl State {
         // Remember the channel before the tuner answers: a failed tune is still where the
         // viewer meant to go, and the next visit can offer it.
         self.config.last_channel = Some(item.id.clone());
+        // Live TV leaves the tuner as MPEG-TS/HLS; a page has no HLS player without a streaming
+        // library, so refuse up front instead of leaving a launching screen behind a stream that
+        // can never draw.
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.show_toast(
+                "Live TV playback needs HLS, which this browser build does not include. The guide and reminders still work.".to_string(),
+            );
+            return;
+        }
         if self.in_app.is_some() {
             self.finish_in_app();
         }
@@ -367,9 +383,9 @@ impl State {
         let session_id = stream.play_session_id.clone().unwrap_or_else(|| {
             format!(
                 "runefin-live-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
+                crate::process_tag(),
+                rune::time::SystemTime::now()
+                    .duration_since(rune::time::UNIX_EPOCH)
                     .map(|d| d.as_nanos())
                     .unwrap_or(0)
             )

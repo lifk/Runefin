@@ -170,6 +170,21 @@ impl State {
         self.show_toast(format!("Downloads at {}.", next.label()));
     }
 
+    /// Whether this build can stream a download into the browser's private file system. The
+    /// no-JSPI web build cannot wait on those promises, so its detail page offers no Download
+    /// action rather than one that always fails (Tizen 9's engine). This is a build capability,
+    /// not `task::can_wait`, which is false in a view even on a JSPI build.
+    pub fn downloads_supported(&self) -> bool {
+        #[cfg(all(target_arch = "wasm32", not(feature = "jspi")))]
+        {
+            false
+        }
+        #[cfg(any(not(target_arch = "wasm32"), feature = "jspi"))]
+        {
+            true
+        }
+    }
+
     /// The budget in gigabytes: the setting, or the shipped default.
     pub fn downloads_budget(&self) -> f64 {
         self.config
@@ -305,6 +320,9 @@ impl State {
             return;
         }
         let path = store.file_path(&entry);
+        // The browser's bytes live in OPFS, which `Path::exists` cannot see; a missing
+        // file fails when the blob URL is resolved at start.
+        #[cfg(not(target_arch = "wasm32"))]
         if !path.exists() {
             self.fail_download(id, "The file is no longer on this device.");
             return;
@@ -392,6 +410,10 @@ impl State {
             return;
         };
         let entry = self.downloads.entries.remove(index);
+        // A page has no thread to spawn the delete on; `Store::remove` starts a task itself.
+        #[cfg(target_arch = "wasm32")]
+        store.remove(&entry);
+        #[cfg(not(target_arch = "wasm32"))]
         let _ = std::thread::Builder::new()
             .name("runefin-download-remove".into())
             .spawn(move || store.remove(&entry));

@@ -262,8 +262,8 @@ pub fn is_new(item: &Item) -> bool {
     let Some(created) = item.date_created.as_deref().and_then(days_from_iso_date) else {
         return false;
     };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = rune::time::SystemTime::now()
+        .duration_since(rune::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs() as i64)
         / 86_400;
     now.saturating_sub(created) <= 30
@@ -360,8 +360,8 @@ pub fn is_watched(item: &Item) -> bool {
 
 /// Today as days since the Unix epoch, the unit the stale check compares in.
 pub fn now_days() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    rune::time::SystemTime::now()
+        .duration_since(rune::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64 / 86_400)
         .unwrap_or(0)
 }

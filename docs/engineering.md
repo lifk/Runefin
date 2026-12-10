@@ -558,3 +558,90 @@ Known limits, with the reason:
   `/Users/{userId}/Items/Resume` does not.
 - `scripts/upstream-sync.sh` in the app repo does fetch → ff `dev` → rebase → diff review →
   `cargo check`. Run it before any Rune work, and after a week away.
+
+## 8. Web build (2026-12-07)
+
+The app lives in `crates/runefin/src/lib.rs`; `main.rs` is the native entrypoint and
+`crates/runefin-web` is the wasm `cdylib` plus the page. Build and serve:
+
+```sh
+scripts/web-build.sh --out target/web     # RUNE_DIR, or ../rune beside this repository
+python3 scripts/web-serve.py --port 8000 target/web
+```
+
+`scripts/web-serve.py` is the local reference server: it sets `application/wasm`, prefers the
+`.br` files the build writes (Brotli), falls back to gzip, and marks `index.html` no-cache. A
+static host must serve the wasm with its MIME type and compression; the 18 MB binary is 4.95 MB
+brotli or 6.77 MB gzipped.
+
+The wrapper runs Rune's `web-build.sh runefin-web --no-html` and installs
+`crates/runefin-web/web/index.html`, which calls the app's JSPI entry (`start`, or `start_plain`
+without `WebAssembly.promising`). wasm-bindgen-cli must match the lock (0.2.130). The browser gets
+`rune` with `default-features = false` and
+`embedded-fonts,svg,accessibility,jspi,webgl,web-video`; the app names `x11` and
+`wayland-csd-frame` on native only. The API crates choose their transport in
+`crates/*/src/http.rs` (ureq native, `fetch` awaited on a task fibre on wasm, with synchronous XHR
+only as the fallback), config lives in `localStorage`, and native services are target-selected
+stubs. A `wasm32` check is: `cargo check -p runefin-web --target wasm32-unknown-unknown`.
+
+Measured on headless Firefox with software WebGL, local server, real account: first content
+0.70–0.91 s at the time of the port, since reduced to 0.62–0.64 s cold and 0.41 s warm (see
+`docs/research/34-runefin-vs-jellyfin-web-benchmark-2026-12-07.md`), 53 Jellyfin requests (about
+1 s summed), 318–333 frames during the load with 0–2 frames of 101–134 ms, idle 60 fps (p50
+16.7 ms, p95 17.3 ms). A fresh profile with the gzip
+server reaches the canvas at 323 ms and first content at 922 ms (150/622 ms on reload); the
+wasm is 6,756,950 bytes over the wire against 18,102,649 decoded. Posters are fetched and decoded by
+the browser through Rune's URL cache, so no image bytes cross into wasm. Blocking `/Images/`
+moves first content to 0.56–0.59 s and leaves one 100–117 ms data/layout frame: the artwork adds
+~0.28 s and 1–2 frames of decode/mips. The synchronous fallback
+(`start_plain`) still works: first content 1.06 s and a 376 ms first-request stall.
+
+Playback runs on Rune's `web-video` (`player_web.rs`); a server transcode is rewritten from
+Jellyfin's HLS playlist to one progressive MP4, and an audio-track choice re-asks the server with
+that `AudioStreamIndex` and resumes at the position. Open
+`http://localhost:8000/#runefin://play/<item-id>` to start a title directly, and
+`#runefin://item/<id>` to open its page. A 1080p H.264 episode holds 60 fps (240 frames in 4 s,
+p95 17.3 ms); pause freezes the clock, seek moves it, and the server receives start, progress and
+stop reports. A file the browser cannot decode is transcoded progressively; a seek larger than
+30 s restarts the stream at the target (smaller steps stay local), and choosing another audio
+track restarts at the same position. Text subtitles (SRT/ASS) are drawn by the app; the
+subtitle menu names PGS/VobSub tracks "Desktop app" because they need the native decoder. Live TV
+playback refuses with an HLS explanation (the guide works); Jellyseerr needs CORS headers for the
+Settings probe and its screens to work from a page.
+
+Browser Back is wired to the app's own Back: each route change pushes a history entry and a
+popstate runs the Escape handler (so a panel closes before the route steps back). Forward is not
+supported because the app has no forward stack. The page keeps `runefin.config`,
+`runefin.history`, `runefin.positions`, `runefin.home` and the download manifest
+(`runefin.downloads`) in `localStorage`, so a reload keeps the session, watch history, resume
+points, the last Home rails and downloads. `runefin.home` is the desktop home cache with a
+browser store: the rails paint after wasm init while the API refreshes them (0.41 s warm against
+0.64 s cold). The files themselves are in OPFS (`runefin-downloads/`), written by a streaming
+task with progress and played back through a blob URL (`downloads_web.rs`). Settings' **Clear
+history** removes the key, **Export Letterboxd CSV** / **Export preferences** download files, and
+**Remove** deletes a download's bytes. Clearing the site's data removes all of it. The build
+names `app.js` and `app_bg.wasm` by a hash of the wasm, so a long-cached asset never hides a new
+build. CI's `web` job compiles the `cdylib`, runs wasm-bindgen at the shipping profile and
+enforces `scripts/web-size.sh` (19.5 MB raw, 7.2 MB gzip). **Tizen 9 TV:** the same bundle is
+packaged as a `.wgt` by `packaging/tizen/build.sh` with `runefin-web`'s `jspi` feature off.
+Tizen 9 is Chromium M120; its engine lacks `WebAssembly.promising` and the `exnref` exception
+handling that wasm-bindgen's JSPI glue emits, so the default bundle cannot instantiate there.
+The no-JSPI build uses the blocking XHR transport (the UI stalls on each API round trip),
+starts in the TV layout, and maps the remote's Back/media keys in `tizen.js`; Tizen Studio with
+TV Extension 9.0 and a Samsung certificate sign it. Details:
+`docs/research/33-runefin-web-port-2026-12-07.md` and
+`docs/research/36-tizen-9-packaging-2026-12-08.md`.
+
+Measured on the TV (Chromium 120.0.6099.5, Mali-G51, 4 cores): drawing is not the slow part
+(p95 16.8 ms at sign-in; ten D-pad presses on a detail page gave one 67 ms frame in 777, no others
+over 40 ms). The cost is startup and blocking request round trips. A `#runefin://item/<id>` boot
+painted its item in ~5 s instead of ~8 s once Home's rails were deferred to the first Home visit
+(`home_deferred` in `state.rs`), and the optional detail rows are skipped on the no-JSPI build
+(`LEAN_FETCH`). The browser decodes HEVC but presents no frame (`requestVideoFrameCallback` never
+fires; `drawImage` and `texImage2D` are black), so the web profile asks for H.264 1080p/8 Mbps and
+4K HDR transcodes. Jellyfin's first progressive fragment arrives after ~10 s of media (8–17 s
+measured, worse at a later resume point because ffmpeg probes the network mount); the detail page
+warms that transcode from its card seed, pauses the hidden video at `canplay`, and the player
+opens the same PlaySessionId. Pressing Play after the warm-up reached the first frame in 0.8–2 s
+(warm-up 9.6 s at 11:30); a cold `#runefin://play/<id>` took 35 s at 17:39 and now shows
+“Preparing video…” while it waits.

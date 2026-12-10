@@ -6,6 +6,7 @@
 
 use std::fmt;
 
+use crate::http;
 use crate::models::*;
 
 /// Everything a request needs: where the server is, and who is asking.
@@ -16,9 +17,6 @@ pub struct Client {
     user_id: Option<String>,
     device_id: String,
     app_version: &'static str,
-    /// One pool for every request this client makes, including its clones. Reusing the TLS
-    /// connection is what makes a screenful of posters cost one handshake, not thirty.
-    agent: ureq::Agent,
 }
 
 /// Where a download's bytes come from.
@@ -159,14 +157,6 @@ impl Client {
             user_id: None,
             device_id: device_id.into(),
             app_version: env!("CARGO_PKG_VERSION"),
-            // A request that outlives a suspend-resume must not wedge a worker thread forever.
-            // Thirty seconds is generous for a LAN server and still bounds a dead connection.
-            agent: ureq::Agent::new_with_config(
-                ureq::Agent::config_builder()
-                    .timeout_global(Some(std::time::Duration::from_secs(30)))
-                    .timeout_connect(Some(std::time::Duration::from_secs(5)))
-                    .build(),
-            ),
         }
     }
 
@@ -215,12 +205,46 @@ impl Client {
         format!("Runefin/{}", self.app_version)
     }
 
+    /// One request with the session headers, returning the success body. Every call in this
+    /// file goes through here, so the transport is chosen once (ureq native, XHR on the web).
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        accept: &str,
+        content_type: Option<&str>,
+        body: Option<&[u8]>,
+    ) -> Result<Vec<u8>> {
+        let authorization = self.authorization();
+        let user_agent = self.user_agent();
+        let mut headers: Vec<(&str, &str)> = vec![
+            ("Authorization", &authorization),
+            ("User-Agent", &user_agent),
+            ("Accept", accept),
+        ];
+        if let Some(value) = content_type {
+            headers.push(("Content-Type", value));
+        }
+        if let Some(token) = &self.token {
+            headers.push(("X-Emby-Token", token));
+        }
+        http::request(method, url, &headers, body).map_err(http_err)
+    }
+
+    /// A DELETE with the session headers whose answer body is not needed.
+    fn delete(&self, url: &str) -> Result<()> {
+        self.send("DELETE", url, "application/json", None, None)?;
+        Ok(())
+    }
+
     /// Idempotent reads retry once on a transport error or a 5xx. A 4xx is an answer, not a
     /// transient failure, so it is returned at once. The sleep is on the worker thread.
     fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
         match self.get_once(path) {
             Ok(value) => Ok(value),
             Err(error) if error.is_transient() => {
+                // A worker thread can wait between attempts; the browser cannot sleep.
+                #[cfg(not(target_arch = "wasm32"))]
                 std::thread::sleep(std::time::Duration::from_millis(150));
                 self.get_once(path)
             }
@@ -230,21 +254,8 @@ impl Client {
 
     fn get_once<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
         let url = format!("{}{}", self.base, path);
-        let mut req = self
-            .agent
-            .get(&url)
-            .header("Authorization", &self.authorization())
-            .header("User-Agent", self.user_agent())
-            .header("Accept", "application/json");
-        if let Some(token) = &self.token {
-            req = req.header("X-Emby-Token", token);
-        }
-        let mut res = req.call().map_err(map_err)?;
-        let body = res
-            .body_mut()
-            .read_to_string()
-            .map_err(|e| Error::Transport(e.to_string()))?;
-        serde_json::from_str(&body).map_err(|e| Error::Decode(format!("{e} in {url}")))
+        let body = self.send("GET", &url, "application/json", None, None)?;
+        serde_json::from_slice(&body).map_err(|e| Error::Decode(format!("{e} in {url}")))
     }
 
     fn post<B: serde::Serialize, T: serde::de::DeserializeOwned>(
@@ -253,54 +264,33 @@ impl Client {
         body: &B,
     ) -> Result<T> {
         let url = format!("{}{}", self.base, path);
-        let json = serde_json::to_string(body).map_err(|e| Error::Decode(e.to_string()))?;
-        let mut req = self
-            .agent
-            .post(&url)
-            .header("Authorization", &self.authorization())
-            .header("User-Agent", self.user_agent())
-            .header("Accept", "application/json")
-            .header("Content-Type", "application/json");
-        if let Some(token) = &self.token {
-            req = req.header("X-Emby-Token", token);
-        }
-        let mut res = req.send(json.as_str()).map_err(map_err)?;
-        let text = res
-            .body_mut()
-            .read_to_string()
-            .map_err(|e| Error::Transport(e.to_string()))?;
-        serde_json::from_str(&text).map_err(|e| Error::Decode(format!("{e} in {url}")))
+        let json = serde_json::to_vec(body).map_err(|e| Error::Decode(e.to_string()))?;
+        let answer = self.send(
+            "POST",
+            &url,
+            "application/json",
+            Some("application/json"),
+            Some(&json),
+        )?;
+        serde_json::from_slice(&answer).map_err(|e| Error::Decode(format!("{e} in {url}")))
     }
 
     fn post_empty<B: serde::Serialize>(&self, path: &str, body: &B) -> Result<()> {
         let url = format!("{}{}", self.base, path);
-        let json = serde_json::to_string(body).map_err(|e| Error::Decode(e.to_string()))?;
-        let mut req = self
-            .agent
-            .post(&url)
-            .header("Authorization", &self.authorization())
-            .header("User-Agent", self.user_agent())
-            .header("Accept", "application/json")
-            .header("Content-Type", "application/json");
-        if let Some(token) = &self.token {
-            req = req.header("X-Emby-Token", token);
-        }
-        req.send(json.as_str()).map_err(map_err)?;
+        let json = serde_json::to_vec(body).map_err(|e| Error::Decode(e.to_string()))?;
+        self.send(
+            "POST",
+            &url,
+            "application/json",
+            Some("application/json"),
+            Some(&json),
+        )?;
         Ok(())
     }
 
     fn post_nothing(&self, path: &str) -> Result<()> {
         let url = format!("{}{}", self.base, path);
-        let mut req = self
-            .agent
-            .post(&url)
-            .header("Authorization", &self.authorization())
-            .header("User-Agent", self.user_agent())
-            .header("Accept", "application/json");
-        if let Some(token) = &self.token {
-            req = req.header("X-Emby-Token", token);
-        }
-        req.send_empty().map_err(map_err)?;
+        self.send("POST", &url, "application/json", None, None)?;
         Ok(())
     }
 
@@ -513,6 +503,48 @@ impl Client {
         })
     }
 
+    /// The profile a browser's HTML video element can actually present. Tizen's Chromium
+    /// advertises HEVC and 4K but renders a 4K HEVC direct play as a black picture with audio;
+    /// asking only for H.264/AAC in MP4, at most 1080p, makes the server transcode those items
+    /// to a progressive MP4 the TV can show.
+    pub fn web_device_profile() -> serde_json::Value {
+        serde_json::json!({
+            "Name": "Runefin",
+            "MaxStreamingBitrate": 8_000_000,
+            "MaxStaticBitrate": 8_000_000,
+            "DirectPlayProfiles": [
+                {
+                    "Type": "Video",
+                    "Container": "mp4,m4v",
+                    "VideoCodec": "h264",
+                    "AudioCodec": "aac,mp3"
+                }
+            ],
+            "TranscodingProfiles": [
+                {
+                    "Type": "Video",
+                    "Container": "mp4",
+                    "Protocol": "http",
+                    "Context": "Streaming",
+                    "VideoCodec": "h264",
+                    "AudioCodec": "aac",
+                    "MaxAudioChannels": "2"
+                }
+            ],
+            "CodecProfiles": [
+                {
+                    "Type": "Video",
+                    "Codec": "h264",
+                    "Conditions": [
+                        { "Condition": "LessThanEqual", "Property": "VideoBitDepth", "Value": "8", "IsRequired": true },
+                        { "Condition": "LessThanEqual", "Property": "Width", "Value": "1920", "IsRequired": true },
+                        { "Condition": "LessThanEqual", "Property": "Height", "Value": "1080", "IsRequired": true }
+                    ]
+                }
+            ]
+        })
+    }
+
     /// The profile this build sends. It describes the GStreamer plugins the player already
     /// needs: Matroska/MP4/AVI, H.264/HEVC/AV1/VP9, and the usual audio codecs. HDR is left to
     /// the sink, so HDR files direct-play when the decoder advertises them.
@@ -685,16 +717,7 @@ impl Client {
             self.base,
             urlencode(collection_id)
         );
-        let mut req = self
-            .agent
-            .delete(&url)
-            .header("Authorization", &self.authorization())
-            .header("User-Agent", self.user_agent())
-            .header("Accept", "application/json");
-        if let Some(token) = &self.token {
-            req = req.header("X-Emby-Token", token);
-        }
-        req.call().map_err(map_err)?;
+        self.delete(&url)?;
         Ok(())
     }
 
@@ -732,7 +755,7 @@ impl Client {
     /// needs. `People` is the one field a detail request should not omit.
     pub fn item(&self, item_id: &str) -> Result<Item> {
         self.get(&format!(
-            "/Items/{}?userId={}&fields=People,Chapters,Trickplay,MediaSources",
+            "/Items/{}?userId={}&fields=People,Chapters,Trickplay,MediaSources,UserData",
             urlencode(item_id),
             urlencode(self.user()?)
         ))
@@ -1051,40 +1074,52 @@ impl Client {
     /// Fetch an image the server already gave us a URL for. The URL carries its own
     /// `api_key`, so this does not need the session header; the app's image worker calls it.
     pub fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>> {
-        let mut res = self
-            .agent
-            .get(url)
-            .header("User-Agent", self.user_agent())
-            .header("Accept", "image/*,*/*")
-            .call()
-            .map_err(map_err)?;
-        res.body_mut()
-            .read_to_vec()
-            .map_err(|e| Error::Transport(e.to_string()))
+        let user_agent = self.user_agent();
+        let mut headers: Vec<(&str, &str)> =
+            vec![("User-Agent", &user_agent), ("Accept", "image/*,*/*")];
+        if let Some(token) = &self.token {
+            headers.push(("X-Emby-Token", token));
+        }
+        http::request("GET", url, &headers, None).map_err(http_err)
     }
 
+    /// Native only: a browser has no file to write.
+    #[cfg(target_arch = "wasm32")]
+    pub fn open_stream(&self, _url: &str, _from: u64) -> Result<Stream> {
+        Err(Error::Transport(
+            "Downloads are not available in the web build.".into(),
+        ))
+    }
+
+    /// Native only: a browser has no file to write.
+    #[cfg(not(target_arch = "wasm32"))]
     /// Open a stream URL to copy it to disk. `from` asks the server to resume at that byte via
     /// `Range`; the answer says whether it did (`resumed`) and how large the file is, which is
     /// what a download progress bar needs before the first byte arrives.
     pub fn open_stream(&self, url: &str, from: u64) -> Result<Stream> {
-        let mut req = self
-            .agent
+        // A download has no total deadline (the file can be 20 GB) and a read that stalls for
+        // half a minute is still dead. Its own agent carries that policy; the pooled one is for
+        // request/response calls.
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_global(None)
+                .timeout_per_read(Some(std::time::Duration::from_secs(30)))
+                .build(),
+        );
+        let mut req = agent
             .get(url)
             .header("User-Agent", self.user_agent())
             .header("Accept", "*/*");
         if from > 0 {
             req = req.header("Range", &format!("bytes={from}-"));
         }
-        // The agent's 30 s global timeout bounds a request, and with it the whole body: right
-        // for a poster, fatal for a 20 GB file. A stream has no total deadline; a read that
-        // stalls for half a minute is still a dead connection.
-        let res = req
-            .config()
-            .timeout_global(None)
-            .timeout_per_read(Some(std::time::Duration::from_secs(30)))
-            .build()
-            .call()
-            .map_err(map_err)?;
+        let res = req.call().map_err(|error| match error {
+            ureq::Error::StatusCode(code) => Error::Status {
+                code,
+                body: String::new(),
+            },
+            other => Error::Transport(other.to_string()),
+        })?;
         let status = res.status().as_u16();
         let resumed = status == 206;
         let mut total = None;
@@ -1225,27 +1260,9 @@ impl Client {
     pub fn set_favorite(&self, item_id: &str, favorite: bool) -> Result<()> {
         let url = format!("{}/UserFavoriteItems/{}", self.base, urlencode(item_id));
         if favorite {
-            let mut req = self
-                .agent
-                .post(&url)
-                .header("Authorization", &self.authorization())
-                .header("User-Agent", self.user_agent())
-                .header("Accept", "application/json");
-            if let Some(token) = &self.token {
-                req = req.header("X-Emby-Token", token);
-            }
-            req.send_empty().map_err(map_err)?;
+            self.send("POST", &url, "application/json", None, None)?;
         } else {
-            let mut req = self
-                .agent
-                .delete(&url)
-                .header("Authorization", &self.authorization())
-                .header("User-Agent", self.user_agent())
-                .header("Accept", "application/json");
-            if let Some(token) = &self.token {
-                req = req.header("X-Emby-Token", token);
-            }
-            req.call().map_err(map_err)?;
+            self.delete(&url)?;
         }
         Ok(())
     }
@@ -1262,16 +1279,7 @@ impl Client {
             Some(value) => self.post_nothing(&format!("{base}&likes={value}")),
             None => {
                 let url = format!("{}{}", self.base, base);
-                let mut req = self
-                    .agent
-                    .delete(&url)
-                    .header("Authorization", &self.authorization())
-                    .header("User-Agent", self.user_agent())
-                    .header("Accept", "application/json");
-                if let Some(token) = &self.token {
-                    req = req.header("X-Emby-Token", token);
-                }
-                req.call().map_err(map_err)?;
+                self.delete(&url)?;
                 Ok(())
             }
         }
@@ -1280,27 +1288,9 @@ impl Client {
     pub fn set_played(&self, item_id: &str, played: bool) -> Result<()> {
         let url = format!("{}/UserPlayedItems/{}", self.base, urlencode(item_id));
         if played {
-            let mut req = self
-                .agent
-                .post(&url)
-                .header("Authorization", &self.authorization())
-                .header("User-Agent", self.user_agent())
-                .header("Accept", "application/json");
-            if let Some(token) = &self.token {
-                req = req.header("X-Emby-Token", token);
-            }
-            req.send_empty().map_err(map_err)?;
+            self.send("POST", &url, "application/json", None, None)?;
         } else {
-            let mut req = self
-                .agent
-                .delete(&url)
-                .header("Authorization", &self.authorization())
-                .header("User-Agent", self.user_agent())
-                .header("Accept", "application/json");
-            if let Some(token) = &self.token {
-                req = req.header("X-Emby-Token", token);
-            }
-            req.call().map_err(map_err)?;
+            self.delete(&url)?;
         }
         Ok(())
     }
@@ -1401,16 +1391,7 @@ impl Client {
             self.base,
             urlencode(playlist_id)
         );
-        let mut req = self
-            .agent
-            .delete(&url)
-            .header("Authorization", &self.authorization())
-            .header("User-Agent", self.user_agent())
-            .header("Accept", "application/json");
-        if let Some(token) = &self.token {
-            req = req.header("X-Emby-Token", token);
-        }
-        req.call().map_err(map_err)?;
+        self.delete(&url)?;
         Ok(())
     }
 
@@ -1418,16 +1399,7 @@ impl Client {
     /// this user may; a 403 comes back as an ordinary error.
     pub fn delete_playlist(&self, playlist_id: &str) -> Result<()> {
         let url = format!("{}/Items/{}", self.base, urlencode(playlist_id));
-        let mut req = self
-            .agent
-            .delete(&url)
-            .header("Authorization", &self.authorization())
-            .header("User-Agent", self.user_agent())
-            .header("Accept", "application/json");
-        if let Some(token) = &self.token {
-            req = req.header("X-Emby-Token", token);
-        }
-        req.call().map_err(map_err)?;
+        self.delete(&url)?;
         Ok(())
     }
 
@@ -1805,13 +1777,13 @@ fn bitrate_label(bits: i64) -> String {
     format!("{:.1} Mbps", bits as f64 / 1_000_000.0)
 }
 
-fn map_err(e: ureq::Error) -> Error {
-    match e {
-        ureq::Error::StatusCode(code) => Error::Status {
+fn http_err(error: http::HttpError) -> Error {
+    match error {
+        http::HttpError::Status { code } => Error::Status {
             code,
             body: String::new(),
         },
-        other => Error::Transport(other.to_string()),
+        http::HttpError::Transport(message) => Error::Transport(message),
     }
 }
 
@@ -1835,10 +1807,17 @@ fn escape_header(s: &str) -> String {
 }
 
 fn device_name() -> String {
-    std::env::var("HOSTNAME")
-        .ok()
-        .filter(|h| !h.trim().is_empty())
-        .unwrap_or_else(|| "Linux".to_string())
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::env::var("HOSTNAME")
+            .ok()
+            .filter(|h| !h.trim().is_empty())
+            .unwrap_or_else(|| "Linux".to_string())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        "Browser".to_string()
+    }
 }
 
 #[cfg(test)]

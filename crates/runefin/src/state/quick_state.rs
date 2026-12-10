@@ -86,7 +86,7 @@ impl State {
         let Some(quick) = &mut self.quick else {
             return;
         };
-        match result {
+        let wake = match result {
             Ok(start) => {
                 quick.server_name = start.server_name;
                 quick.version = start.version;
@@ -94,8 +94,15 @@ impl State {
                 quick.secret = start.state.secret;
                 quick.error = None;
                 quick.poll_at = Instant::now() + Duration::from_secs(1);
+                Some(Duration::from_secs(1))
             }
-            Err(failure) => quick.error = Some(failure.message),
+            Err(failure) => {
+                quick.error = Some(failure.message);
+                None
+            }
+        };
+        if let Some(delay) = wake {
+            self.wake_after(delay);
         }
     }
 
@@ -129,7 +136,7 @@ impl State {
     }
 
     pub(super) fn apply_quick_poll(&mut self, result: Result<QuickConnectState, Failure>) {
-        let exchange = {
+        let (exchange, wake) = {
             let Some(quick) = &mut self.quick else {
                 return;
             };
@@ -140,18 +147,24 @@ impl State {
                     if state.authenticated && !quick.exchanging {
                         quick.authenticated = true;
                         quick.exchanging = true;
-                        Some((quick.secret.clone(), quick.server_url.clone()))
+                        (Some((quick.secret.clone(), quick.server_url.clone())), None)
                     } else {
-                        None
+                        // Wait two seconds, then ask again. The wake is what makes the wait
+                        // happen while the page is at rest.
+                        quick.poll_at = Instant::now() + Duration::from_secs(2);
+                        (None, Some(Duration::from_secs(2)))
                     }
                 }
                 Err(failure) => {
                     quick.error = Some(failure.message);
                     quick.poll_at = Instant::now() + Duration::from_secs(3);
-                    None
+                    (None, Some(Duration::from_secs(3)))
                 }
             }
         };
+        if let Some(delay) = wake {
+            self.wake_after(delay);
+        }
         let Some((secret, url)) = exchange else {
             return;
         };
@@ -192,6 +205,8 @@ impl State {
         };
         if let Some(session) = session {
             self.apply_session(session);
+        } else if self.quick.is_some() {
+            self.wake_after(Duration::from_secs(3));
         }
     }
 }

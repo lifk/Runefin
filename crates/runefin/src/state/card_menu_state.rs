@@ -30,12 +30,7 @@ impl State {
         let Some(menu) = self.card_menu.take() else {
             return;
         };
-        let id = menu
-            .item
-            .series_id
-            .clone()
-            .unwrap_or_else(|| menu.item.id.clone());
-        self.open_detail(id);
+        self.open_detail_item(menu.item);
     }
 
     pub fn card_menu_play(&mut self, from_start: bool) {
@@ -43,12 +38,7 @@ impl State {
             return;
         };
         if !is_playable(&menu.item) {
-            let id = menu
-                .item
-                .series_id
-                .clone()
-                .unwrap_or_else(|| menu.item.id.clone());
-            self.open_detail(id);
+            self.open_detail_item(menu.item);
             return;
         }
         if from_start {
@@ -499,9 +489,9 @@ impl State {
         let Some(menu) = self.card_menu.take() else {
             return;
         };
-        let Some(series) = menu.item.series_id.clone() else {
+        if menu.item.series_id.is_none() {
             return;
-        };
-        self.open_detail(series);
+        }
+        self.open_detail_item(menu.item);
     }
 }

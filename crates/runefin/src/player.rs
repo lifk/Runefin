@@ -5,10 +5,11 @@
 //! clock, seek and reporting paths while moving half the bytes of BGRA. The next slice replaces
 //! `appsink`'s CPU map with a DMA-BUF sink so 4K frames never leave the GPU.
 
+use rune::time::Instant;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gstreamer as gst;
 use gstreamer::prelude::*;

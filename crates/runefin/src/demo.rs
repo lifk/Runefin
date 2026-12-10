@@ -1,8 +1,8 @@
 //! Deterministic fixtures for snapshots and tests. No images and no network, so the geometry is
 //! what gets frozen.
 
+use rune::time::Instant;
 use std::collections::HashMap;
-use std::time::Instant;
 
 use seerr_api::{
     Details, DiscoverItem, DownloadingItem, EpisodeRef, MediaInfo, MediaRequest, MediaSummary,
@@ -1031,8 +1031,8 @@ pub fn collection() -> DetailState {
 
 /// A tuner's channels, with the guide's current program where the server has one.
 pub fn live_channels() -> Vec<Item> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = rune::time::SystemTime::now()
+        .duration_since(rune::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0);
     [
@@ -1061,8 +1061,8 @@ pub fn live_channels() -> Vec<Item> {
 /// The guide's lookahead for the demo channels. Access Seven has none, like a channel without EPG.
 #[cfg(any(test, debug_assertions))]
 pub fn live_next() -> std::collections::HashMap<String, Item> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = rune::time::SystemTime::now()
+        .duration_since(rune::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0);
     [
@@ -1091,8 +1091,8 @@ pub fn live_next() -> std::collections::HashMap<String, Item> {
 /// Three hours of guide around now, so the grid's slices line up in a snapshot.
 #[cfg(any(test, debug_assertions))]
 pub fn live_guide() -> std::collections::HashMap<String, Vec<Item>> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = rune::time::SystemTime::now()
+        .duration_since(rune::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0);
     fn program(channel: &str, name: &str, now: i64, start: i64, end: i64) -> Item {
@@ -1537,8 +1537,8 @@ pub fn signed_in(s: &mut State) {
 /// change when the wall clock crosses midnight: "new" is a 30-day window, and a fixed October
 /// date silently expires.
 fn days_ago(days: usize) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = rune::time::SystemTime::now()
+        .duration_since(rune::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs() as i64);
     let z = now / 86_400 - days as i64 + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;

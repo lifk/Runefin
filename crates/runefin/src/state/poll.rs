@@ -1,8 +1,9 @@
 //! The frame tick, in four contiguous phases. They live here rather than in `state.rs` so the
 //! order is visible in one file and the state module stays navigable.
 
+use rune::time::Instant;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::*;
 
@@ -56,6 +57,18 @@ impl State {
         if let Some(item) = self.deep_link_load.take() {
             self.apply_deep_link_item(item);
             deep_linked = true;
+        }
+        // A link boot showed its own page. The home loads when the reader first goes there,
+        // not while an item is on screen or a film is playing.
+        if self.home_deferred
+            && self.pending_deep_link.is_none()
+            && self.in_app.is_none()
+            && self.route == crate::state::Route::Home
+        {
+            self.home_deferred = false;
+            self.home_started = true;
+            self.load_home();
+            booted = true;
         }
         let mut downloads_changed = false;
         if let Some(result) = self.downloads.save.take() {
@@ -557,6 +570,9 @@ impl State {
         {
             self.play_live_channel(channel);
             changed = true;
+        }
+        if let Some(prefetched) = self.play_prefetch.take() {
+            self.apply_play_prefetch(prefetched);
         }
         if let Some(started) = self.in_app_start.take() {
             self.apply_in_app_start(started);

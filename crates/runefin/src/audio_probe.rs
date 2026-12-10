@@ -10,8 +10,9 @@
 //! Runs on a worker. It reports seconds decoded through a shared counter and stops when the
 //! request's cancel flag is set, which is what a closed panel or a new episode does.
 
+use rune::time::Instant;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gstreamer as gst;
 use gstreamer::prelude::*;

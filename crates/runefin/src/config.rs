@@ -716,21 +716,38 @@ impl Config {
 
     /// Missing, unreadable or corrupt all mean "no session"; the app then asks to sign in.
     pub fn load() -> Config {
-        let Some(path) = Self::path() else {
-            return Config::fresh();
-        };
-        match std::fs::read_to_string(&path) {
-            Ok(text) => {
-                let mut config: Config = toml::from_str(&text).unwrap_or_default();
-                if config.device_id.is_empty() {
-                    config.device_id = new_device_id();
-                }
-                if config.migrate_layout() {
-                    let _ = config.save();
-                }
-                config
+        #[cfg(target_arch = "wasm32")]
+        {
+            let text = web_storage().and_then(|s| s.get_item("runefin.config").ok().flatten());
+            let mut config: Config = text
+                .and_then(|text| toml::from_str(&text).ok())
+                .unwrap_or_default();
+            if config.device_id.is_empty() {
+                config.device_id = new_device_id();
             }
-            Err(_) => Config::fresh(),
+            if config.migrate_layout() {
+                let _ = config.save();
+            }
+            config
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(path) = Self::path() else {
+                return Config::fresh();
+            };
+            match std::fs::read_to_string(&path) {
+                Ok(text) => {
+                    let mut config: Config = toml::from_str(&text).unwrap_or_default();
+                    if config.device_id.is_empty() {
+                        config.device_id = new_device_id();
+                    }
+                    if config.migrate_layout() {
+                        let _ = config.save();
+                    }
+                    config
+                }
+                Err(_) => Config::fresh(),
+            }
         }
     }
 
@@ -757,26 +774,38 @@ impl Config {
     }
 
     pub fn save(&self) -> io::Result<()> {
-        let Some(path) = Self::path() else {
-            return Err(io::Error::other("no config directory"));
-        };
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let text = toml::to_string_pretty(self).map_err(io::Error::other)?;
+            let storage = web_storage().ok_or_else(|| io::Error::other("no local storage"))?;
+            storage
+                .set_item("runefin.config", &text)
+                .map_err(|_| io::Error::other("local storage refused the write"))?;
+            Ok(())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(path) = Self::path() else {
+                return Err(io::Error::other("no config directory"));
+            };
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+                }
+            }
+            let text = toml::to_string_pretty(self).map_err(io::Error::other)?;
+            let tmp = path.with_extension("toml.tmp");
+            std::fs::write(&tmp, text)?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+                std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
             }
+            std::fs::rename(&tmp, &path)
         }
-        let text = toml::to_string_pretty(self).map_err(io::Error::other)?;
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, text)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-        }
-        std::fs::rename(&tmp, &path)
     }
 
     /// Keeps the server and the device id, drops who was signed in.
@@ -811,14 +840,19 @@ impl Config {
 fn new_device_id() -> String {
     use std::hash::{Hash, Hasher};
     let host = std::env::var("HOSTNAME").unwrap_or_default();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let nanos = rune::time::SystemTime::now()
+        .duration_since(rune::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     host.hash(&mut hasher);
     nanos.hash(&mut hasher);
+    // A page has no pid; its clock and a random draw distinguish one browser profile from the
+    // next. `std::process::id()` panics on wasm ("no pids on this platform").
+    #[cfg(not(target_arch = "wasm32"))]
     std::process::id().hash(&mut hasher);
+    #[cfg(target_arch = "wasm32")]
+    js_sys::Math::random().to_bits().hash(&mut hasher);
     format!("{:016x}", hasher.finish())
 }
 
@@ -1054,4 +1088,10 @@ mod tests {
         assert_eq!(back.server_url, "http://x");
         assert!(!back.has_session());
     }
+}
+
+/// The browser's storage, where the session lives instead of a 0600 file.
+#[cfg(target_arch = "wasm32")]
+fn web_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok()?
 }

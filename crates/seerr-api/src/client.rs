@@ -5,11 +5,11 @@
 //! Seerr error body is the useful part on a wrong key or a quota refusal.
 
 use std::fmt;
-use std::sync::OnceLock;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::http;
 use crate::models::*;
 
 #[derive(Debug, Clone)]
@@ -17,7 +17,6 @@ pub struct Client {
     base: String,
     api_key: String,
     user_id: Option<i64>,
-    agent: ureq::Agent,
 }
 
 #[derive(Debug)]
@@ -92,23 +91,12 @@ pub fn normalise_base_url(input: &str) -> String {
     with_scheme.trim_end_matches('/').to_string()
 }
 
-fn agent() -> ureq::Agent {
-    ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(std::time::Duration::from_secs(30)))
-            .timeout_connect(Some(std::time::Duration::from_secs(5)))
-            .build(),
-    )
-}
-
 impl Client {
     pub fn new(base_url: &str, api_key: impl Into<String>) -> Self {
         Self {
             base: normalise_base_url(base_url),
             api_key: api_key.into(),
             user_id: None,
-            agent: agent(),
         }
     }
 
@@ -130,77 +118,60 @@ impl Client {
         format!("Runefin/{}", env!("CARGO_PKG_VERSION"))
     }
 
+    /// One request with the API key headers. Seerr's non-2xx body is the useful part, so it is
+    /// kept as `Error::Status` instead of being flattened to a transport error.
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        accept: &str,
+        content_type: Option<&str>,
+        body: Option<&[u8]>,
+    ) -> Result<Vec<u8>> {
+        let user_agent = self.user_agent();
+        let user = self.user_id.map(|id| id.to_string());
+        let mut headers: Vec<(&str, &str)> = vec![
+            ("X-Api-Key", &self.api_key),
+            ("User-Agent", &user_agent),
+            ("Accept", accept),
+        ];
+        if let Some(value) = content_type {
+            headers.push(("Content-Type", value));
+        }
+        if let Some(user) = &user {
+            headers.push(("X-API-User", user));
+        }
+        http::request(method, url, &headers, body).map_err(|error| match error {
+            http::HttpError::Status { code, body } => Error::Status {
+                code,
+                body: String::from_utf8_lossy(&body).into_owned(),
+            },
+            http::HttpError::Transport(message) => Error::Transport(message),
+        })
+    }
+
     fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         let url = self.url(path);
-        let mut request = self
-            .agent
-            .get(&url)
-            .header("X-Api-Key", &self.api_key)
-            .header("User-Agent", self.user_agent())
-            .header("Accept", "application/json");
-        if let Some(user_id) = self.user_id {
-            request = request.header("X-API-User", &user_id.to_string());
-        }
-        let mut response = request.call().map_err(transport)?;
-        let status = response.status().as_u16();
-        let body = response
-            .body_mut()
-            .read_to_string()
-            .map_err(|error| Error::Transport(error.to_string()))?;
-        if !(200..300).contains(&status) {
-            return Err(Error::Status { code: status, body });
-        }
-        serde_json::from_str(&body).map_err(|error| Error::Decode(format!("{error} in {url}")))
+        let body = self.send("GET", &url, "application/json", None, None)?;
+        serde_json::from_slice(&body).map_err(|error| Error::Decode(format!("{error} in {url}")))
     }
 
     fn post_json<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
         let url = self.url(path);
-        let json = serde_json::to_string(body).map_err(|error| Error::Decode(error.to_string()))?;
-        let mut request = self
-            .agent
-            .post(&url)
-            .header("X-Api-Key", &self.api_key)
-            .header("User-Agent", self.user_agent())
-            .header("Accept", "application/json")
-            .header("Content-Type", "application/json");
-        if let Some(user_id) = self.user_id {
-            request = request.header("X-API-User", &user_id.to_string());
-        }
-        let mut response = request.send(json.as_str()).map_err(transport)?;
-        let status = response.status().as_u16();
-        let text = response
-            .body_mut()
-            .read_to_string()
-            .map_err(|error| Error::Transport(error.to_string()))?;
-        if !(200..300).contains(&status) {
-            return Err(Error::Status {
-                code: status,
-                body: text,
-            });
-        }
-        serde_json::from_str(&text).map_err(|error| Error::Decode(format!("{error} in {url}")))
+        let json = serde_json::to_vec(body).map_err(|error| Error::Decode(error.to_string()))?;
+        let answer = self.send(
+            "POST",
+            &url,
+            "application/json",
+            Some("application/json"),
+            Some(&json),
+        )?;
+        serde_json::from_slice(&answer).map_err(|error| Error::Decode(format!("{error} in {url}")))
     }
 
     fn delete(&self, path: &str) -> Result<()> {
         let url = self.url(path);
-        let mut request = self
-            .agent
-            .delete(&url)
-            .header("X-Api-Key", &self.api_key)
-            .header("User-Agent", self.user_agent())
-            .header("Accept", "application/json");
-        if let Some(user_id) = self.user_id {
-            request = request.header("X-API-User", &user_id.to_string());
-        }
-        let mut response = request.call().map_err(transport)?;
-        let status = response.status().as_u16();
-        let body = response
-            .body_mut()
-            .read_to_string()
-            .map_err(|error| Error::Transport(error.to_string()))?;
-        if !(200..300).contains(&status) {
-            return Err(Error::Status { code: status, body });
-        }
+        self.send("DELETE", &url, "application/json", None, None)?;
         Ok(())
     }
 
@@ -309,10 +280,6 @@ impl Client {
     }
 }
 
-fn transport(error: ureq::Error) -> Error {
-    Error::Transport(error.to_string())
-}
-
 fn server_message(body: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     value
@@ -336,30 +303,16 @@ fn urlencode(value: &str) -> String {
     out
 }
 
-static IMAGE_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-
 /// Fetch a TMDB image. Seerr does not proxy artwork, so this is a plain CDN request with no
 /// credential. The app calls it on its image worker.
 pub fn fetch_image(url: &str) -> std::result::Result<Vec<u8>, String> {
-    let agent = IMAGE_AGENT.get_or_init(agent);
-    let mut response = agent
-        .get(url)
-        .header(
-            "User-Agent",
-            format!("Runefin/{}", env!("CARGO_PKG_VERSION")),
-        )
-        .header("Accept", "image/*,*/*")
-        .call()
-        .map_err(|error| error.to_string())?;
-    let status = response.status().as_u16();
-    let bytes = response
-        .body_mut()
-        .read_to_vec()
-        .map_err(|error| error.to_string())?;
-    if !(200..300).contains(&status) {
-        return Err(format!("image returned {status}"));
+    let user_agent = format!("Runefin/{}", env!("CARGO_PKG_VERSION"));
+    let headers: Vec<(&str, &str)> = vec![("User-Agent", &user_agent), ("Accept", "image/*,*/*")];
+    match http::request("GET", url, &headers, None) {
+        Ok(bytes) => Ok(bytes),
+        Err(http::HttpError::Status { code, .. }) => Err(format!("image returned {code}")),
+        Err(http::HttpError::Transport(message)) => Err(message),
     }
-    Ok(bytes)
 }
 
 #[cfg(test)]

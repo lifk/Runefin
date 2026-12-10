@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Tizen TV application for Tizen 9.0 (Chromium M120). The build script copies
+     this beside the web bundle and fills @VERSION@ from the workspace package version. -->
+<widget xmlns:tizen="http://tizen.org/ns/widgets" xmlns="http://www.w3.org/ns/widgets"
+        id="http://runefin.app/Runefin" version="@VERSION@" viewmodes="fullscreen">
+    <!-- Jellyfin is the user's own server, often on the LAN: allow whichever origin they enter. -->
+    <access origin="*" subdomains="true"/>
+
+    <!-- RunefinTv1 is the 10-character package id Tizen requires; Runefin is the app name. -->
+    <tizen:application id="RunefinTv1.Runefin" package="RunefinTv1" required_version="9.0"/>
+
+    <author href="https://github.com/lifk/Runefin" email="runefin@localhost">Runefin</author>
+    <content src="index.html"/>
+    <description>Runefin for Samsung Tizen 9 TVs: the same Jellyfin client as the desktop app.</description>
+    <feature name="http://tizen.org/feature/screen.size.all"/>
+    <icon src="icon.png"/>
+    <name>Runefin</name>
+
+    <!-- Back/arrows/Enter arrive without registration; this is for the media keys the remote
+         sends, which tizen.js translates into the app's keyboard. -->
+    <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+
+    <tizen:metadata key="http://tizen.org/metadata/app_ui_type/base_screen_resolution" value="fullscreen"/>
+    <tizen:profile name="tv"/>
+    <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable"
+                   encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>

@@ -1491,10 +1491,12 @@ fn home_hero(s: &State, t: &tok::Theme) -> Option<El> {
     }
     facts.push(subtitle);
     let meta = facts.join("  ·  ");
-    let id = item.series_id.clone().unwrap_or_else(|| item.id.clone());
     let play = item.clone();
-    let detail = id.clone();
+    let open_item = item.clone();
     let height = (s.window_size.1 * 0.5).clamp(300.0, 560.0);
+    // The text column must fit beside the rail on a narrow page; a phone should not clip the
+    // title at the window edge.
+    let text_w = (s.window_size.0 - theme::SIDEBAR_W - 2.0 * theme::gutter()).clamp(240.0, 560.0);
     let watched = crate::home::progress(item);
     Some(
         el().key("home-hero")
@@ -1527,13 +1529,22 @@ fn home_hero(s: &State, t: &tok::Theme) -> Option<El> {
             .child(
                 col()
                     .absolute(theme::gutter(), height - 176.0)
-                    .w(560.0)
+                    .w(text_w)
                     .items_start()
                     .gap(8.0)
                     .child(theme::kicker_pill(kicker, t))
                     .child(
-                        theme::readable_text(title.clone(), hero_style(), t.text)
-                            .key("home-hero-title"),
+                        {
+                            #[cfg(target_arch = "wasm32")]
+                            {
+                                theme::readable_lines(title.clone(), hero_style(), t.text, 1)
+                            }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                theme::readable_text(title.clone(), hero_style(), t.text)
+                            }
+                        }
+                        .key("home-hero-title"),
                     )
                     .child(
                         theme::readable_text(meta, type_::meta(), t.text_secondary)
@@ -1563,7 +1574,9 @@ fn home_hero(s: &State, t: &tok::Theme) -> Option<El> {
                                     .press_scale(0.97)
                                     .cursor(rune::Cursor::Pointer)
                                     .child(text("More info").font(type_::label()).color(t.text))
-                                    .on_press(move |s: &mut State| s.open_detail(detail.clone())),
+                                    .on_press(move |s: &mut State| {
+                                        s.open_detail_item(open_item.clone())
+                                    }),
                                 t,
                             )),
                     ),
@@ -1950,7 +1963,8 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
     };
     let watched = crate::home::progress(item);
     let focused = s.focused_key.as_deref() == Some(focus_key.as_str());
-    let detail_id = item.series_id.clone().unwrap_or_else(|| item.id.clone());
+    let open_item = item.clone();
+    let match_id = format!("poster-{focus_key}");
     let card_key = focus_key.clone();
     let mut card = el()
         .key(focus_key.clone())
@@ -1978,7 +1992,7 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
         .no_focus_ring()
         .press_scale(0.98)
         .cursor(rune::Cursor::Pointer)
-        .on_press(move |s: &mut State| s.open_detail(detail_id.clone()))
+        .on_press(move |s: &mut State| s.open_detail_from_card(open_item.clone(), match_id.clone()))
         .child(image)
         .child(el().absolute(0.0, 0.0).w_full().h_full().linear_gradient(
             std::f32::consts::PI,
@@ -2667,13 +2681,12 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
         item.series_id.as_deref().unwrap_or(&item.id)
     };
     let focus_key = format!("{rail}-{key_id}");
-    let detail_id = item.series_id.clone().unwrap_or_else(|| item.id.clone());
     // The card's own key is the shared-element id: the same series can sit in two rails, and a
     // search rail can hold two episodes of one series, while Rune matches the last id in tree
-    // order. The detail page takes the pressed card's id through `open_detail_from_card`.
+    // order. The detail page takes the pressed card's item, so it can open on what the card
+    // already knows (and on the series, for an episode).
     let match_id = format!("poster-{focus_key}");
     let focused = s.focused_key.as_deref() == Some(focus_key.as_str());
-    let press_id = detail_id.clone();
     let key = s.image_key(item);
     let poster = key
         .as_deref()
@@ -3063,8 +3076,9 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
         .label(title.to_string())
         .cursor(rune::Cursor::Pointer)
         .on_press({
+            let item = item.clone();
             let match_id = match_id.clone();
-            move |s: &mut State| s.open_detail_from_card(press_id.clone(), match_id.clone())
+            move |s: &mut State| s.open_detail_from_card(item.clone(), match_id.clone())
         })
         .on_secondary_press({
             let item = item.clone();

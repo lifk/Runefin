@@ -532,6 +532,46 @@ fn sleep_panel(s: &State, t: &tok::Theme) -> El {
 /// It sits above every panel and ignores the OSD timer, because a stall is not idle chrome.
 fn buffering_overlay(session: &crate::state::InAppSession) -> Option<El> {
     let percent = session.buffering?;
+    // Zero at the start is not the source falling behind: the server is still making the first
+    // fragment (a 4K film on a TV needs a transcode). Say so instead of showing a frozen 0%.
+    let starting = percent == 0;
+    let panel = row()
+        .gap(12.0)
+        .padding(14.0)
+        .px(20.0)
+        .radius(14.0)
+        .items_center()
+        .fill(Color::BLACK.alpha(0.68))
+        .outline(1.0, 0.0, Color::WHITE.alpha(0.14))
+        .shadow(0.0, 16.0, Color::BLACK.alpha(0.5))
+        .child(
+            text(if starting {
+                "Preparing video…".to_string()
+            } else {
+                "Buffering…".to_string()
+            })
+            .font(type_::label())
+            .color(Color::WHITE),
+        );
+    let panel = if starting {
+        let hint = if session.play_method == "Transcode" {
+            "The server is converting this film for this TV."
+        } else {
+            "Opening the stream."
+        };
+        panel.child(
+            text(hint.to_string())
+                .font(type_::caption())
+                .color(Color::WHITE.alpha(0.62)),
+        )
+    } else {
+        panel.child(
+            text(format!("{percent}%"))
+                .key("in-app-buffering-percent")
+                .font(type_::mono_caption())
+                .color(Color::WHITE.alpha(0.62)),
+        )
+    };
     Some(
         col()
             .key("in-app-buffering")
@@ -540,28 +580,7 @@ fn buffering_overlay(session: &crate::state::InAppSession) -> Option<El> {
             .h_full()
             .justify_center()
             .items_center()
-            .child(
-                row()
-                    .gap(12.0)
-                    .padding(14.0)
-                    .px(20.0)
-                    .radius(14.0)
-                    .items_center()
-                    .fill(Color::BLACK.alpha(0.68))
-                    .outline(1.0, 0.0, Color::WHITE.alpha(0.14))
-                    .shadow(0.0, 16.0, Color::BLACK.alpha(0.5))
-                    .child(
-                        text("Buffering…".to_string())
-                            .font(type_::label())
-                            .color(Color::WHITE),
-                    )
-                    .child(
-                        text(format!("{percent}%"))
-                            .key("in-app-buffering-percent")
-                            .font(type_::mono_caption())
-                            .color(Color::WHITE.alpha(0.62)),
-                    ),
-            ),
+            .child(panel),
     )
 }
 
@@ -1526,6 +1545,31 @@ fn subtitle_tracks_panel(s: &State, t: &tok::Theme) -> El {
         );
     }
     for (at, track) in subs.tracks.iter().enumerate() {
+        // A browser has no PGS/VobSub decoder; name the track so the menu is not a dead end.
+        if cfg!(target_arch = "wasm32") && !track.is_text {
+            tracks = tracks.child(
+                row()
+                    .key(format!("subtitle-image-{at}"))
+                    .w_full()
+                    .h(30.0)
+                    .px(10.0)
+                    .items_center()
+                    .gap(8.0)
+                    .child(
+                        text(track.display_title.clone())
+                            .font(type_::label())
+                            .color(t.text_secondary)
+                            .truncate(),
+                    )
+                    .child(el().grow(1.0))
+                    .child(
+                        text("Desktop app".to_string())
+                            .font(type_::caption())
+                            .color(t.text_secondary),
+                    ),
+            );
+            continue;
+        }
         if !track.is_text {
             if crate::image_subtitles::ImageCodec::for_codec(track.codec.as_deref()).is_some() {
                 let label = format!(
@@ -3162,7 +3206,7 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
     let sleep = if s.sleep_end_of_episode {
         "Episode".to_string()
     } else if let Some(deadline) = s.sleep_deadline {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let left = deadline.saturating_duration_since(rune::time::Instant::now());
         format!("{:02}:{:02}", left.as_secs() / 60, left.as_secs() % 60)
     } else {
         "Off".to_string()

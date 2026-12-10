@@ -1,10 +1,11 @@
 //! App state. Screens are pure functions of this struct, so everything a screen shows is
 //! assertable in a headless test without a server.
 
+use rune::time::Instant;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use jellyfin_api::{AuthResult, Client, ImageKind, Item, MediaSegment, QuickConnectState};
 use rune::{Image, ImageCache, Latest, Pixels, TextEdit, Tracked};
@@ -54,10 +55,16 @@ fn decoded_image_bytes(image: &Image) -> usize {
 mod card_menu_state;
 mod detail_state;
 mod downloads_state;
+#[cfg(not(target_arch = "wasm32"))]
+mod idle;
+#[cfg(target_arch = "wasm32")]
+#[path = "state/idle_web.rs"]
 mod idle;
 mod image_state;
 mod in_app_state;
 mod keyboard;
+mod playback_choice;
+mod prefetch_state;
 pub use in_app_state::is_playable;
 #[cfg(test)]
 pub use live_state::live_zap_index;
@@ -82,6 +89,7 @@ pub use person_state::PersonPage;
 use person_state::{PersonBundle, PersonLoad};
 use playback_state::PendingPlay;
 pub use playback_state::PlaybackSession;
+pub use prefetch_state::PrefetchedPlayback;
 pub use quick_state::QuickLogin;
 use quick_state::QuickStart;
 use remote_state::RemoteState;
@@ -389,14 +397,14 @@ struct FocusLayers {
 #[derive(Debug, Clone)]
 pub struct HoverPreview {
     pub item_id: String,
-    pub since: std::time::Instant,
+    pub since: rune::time::Instant,
     /// The item with its trickplay manifest, once the hover request answered.
     pub item: Option<Item>,
     pub requested: bool,
     /// The current sprite tile and the position it shows.
     pub tile: Option<String>,
     pub frame_ms: i64,
-    pub tile_at: Option<std::time::Instant>,
+    pub tile_at: Option<rune::time::Instant>,
 }
 
 /// How deep a route sits, used only to give the page transition a direction. A push rises
@@ -416,6 +424,11 @@ fn route_depth(route: &Route) -> i8 {
         Route::Person { .. } | Route::SeerrPerson { .. } => 4,
     }
 }
+
+/// A web page without JSPI (Tizen 9) freezes for every request. It keeps the first paint and
+/// skips the optional rails and detail rows rather than paying a second or more of stalls for
+/// them; the item, its cast, seasons and playback still load.
+pub(crate) const LEAN_FETCH: bool = cfg!(all(target_arch = "wasm32", not(feature = "jspi")));
 
 pub struct State {
     pub config: Config,
@@ -443,6 +456,9 @@ pub struct State {
     /// The hub's local filter; it never reaches the server.
     pub hub_filter: rune::TextEdit,
     home_started: bool,
+    /// The app booted onto a `runefin://` link: the home's rails wait until the reader goes
+    /// Home, rather than freezing the page ahead of the item the link asked for.
+    home_deferred: bool,
     pub image_cache: Option<ImageCache>,
     pub images: HashMap<String, Image>,
     /// 27×17 RGBA washes painted behind a poster while the full image fades in.
@@ -763,6 +779,9 @@ pub struct State {
     /// Whether the end-of-episode card was offered on the previous poll.
     in_app_next_offered: bool,
     pub in_app_start: Latest<Result<InAppStart, Failure>>,
+    /// The detail page's playback negotiation and its hidden preload, for a page without JSPI.
+    play_prefetch: Latest<Result<PrefetchedPlayback, Failure>>,
+    pub prefetched_playback: Option<PrefetchedPlayback>,
     /// A YouTube trailer download in flight; the detail button shows its progress.
     pub trailer_loading: bool,
     trailer_load: Latest<Result<(String, std::path::PathBuf), String>>,
@@ -797,6 +816,10 @@ pub struct State {
     pub in_app_audio_open: bool,
     /// A language preference or the viewer has already picked an audio track this session.
     in_app_audio_chosen: bool,
+    /// A browser can only switch audio by opening the server's stream for that track again, so
+    /// the chosen index is carried into the next start for this item. Native switches in place.
+    pub(crate) in_app_audio_index: Option<i32>,
+    pub(crate) in_app_audio_for: Option<String>,
     /// The playing file's technical summary for the stats overlay.
     pub in_app_video: Option<(String, i32, i32, Option<String>)>,
     pub in_app_container: Option<String>,
@@ -971,6 +994,7 @@ impl State {
             person_show_all: false,
             hub_filter: rune::TextEdit::new(""),
             home_started: false,
+            home_deferred: false,
             image_cache: None,
             images: HashMap::new(),
             placeholders: HashMap::new(),
@@ -1205,6 +1229,8 @@ impl State {
             in_app_next_focus: 0,
             in_app_next_offered: false,
             in_app_start: Latest::default(),
+            play_prefetch: Latest::default(),
+            prefetched_playback: None,
             trailer_loading: false,
             trailer_load: Latest::default(),
             in_app_segments: Vec::new(),
@@ -1228,6 +1254,8 @@ impl State {
             in_app_audio_tracks: Vec::new(),
             in_app_audio_open: false,
             in_app_audio_chosen: false,
+            in_app_audio_index: None,
+            in_app_audio_for: None,
             in_app_video: None,
             in_app_container: None,
             in_app_stats: false,
@@ -1610,18 +1638,27 @@ impl State {
             self.show_toast("Could not serialise the preferences.");
             return;
         };
-        let Some(directory) = crate::config::Config::path()
-            .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
-        else {
-            self.show_toast("No config directory to export to.");
-            return;
-        };
-        let path = directory.join("runefin-preferences.toml");
-        let target = path.clone();
-        std::thread::spawn(move || {
-            let _ = std::fs::write(target, text);
-        });
-        self.show_toast(format!("Exported to {}", path.display()));
+        #[cfg(target_arch = "wasm32")]
+        {
+            // A page has no config file: hand the TOML to the browser as a download.
+            crate::download_text("runefin-preferences.toml", "text/plain", &text);
+            self.show_toast("Downloaded runefin-preferences.toml.");
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(directory) = crate::config::Config::path()
+                .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+            else {
+                self.show_toast("No config directory to export to.");
+                return;
+            };
+            let path = directory.join("runefin-preferences.toml");
+            let target = path.clone();
+            std::thread::spawn(move || {
+                let _ = std::fs::write(target, text);
+            });
+            self.show_toast(format!("Exported to {}", path.display()));
+        }
     }
 
     pub fn toggle_reduce_motion(&mut self) {
@@ -1689,6 +1726,10 @@ impl State {
     }
 
     /// A tray icon is optional: no host simply means no icon, never a failed launch.
+    #[cfg(target_arch = "wasm32")]
+    fn start_tray(&mut self, _waker: &rune::Waker) {}
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn start_tray(&mut self, waker: &rune::Waker) {
         let events = std::sync::Arc::clone(&self.tray_events);
         let wake = waker.clone();
@@ -1859,6 +1900,14 @@ impl State {
 
     pub fn discover_servers(&mut self) {
         if self.discovering {
+            return;
+        }
+        // A page cannot send the UDP broadcast the handshake needs; say so rather than spin.
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.show_toast(
+                "LAN discovery needs the desktop app; type the server address.".to_string(),
+            );
             return;
         }
         self.discovering = true;
@@ -2160,6 +2209,7 @@ impl State {
         self.live_open.set_waker(waker.clone());
         self.live_close.set_waker(waker.clone());
         self.in_app_start.set_waker(waker.clone());
+        self.play_prefetch.set_waker(waker.clone());
         self.trailer_load.set_waker(waker.clone());
         self.in_app_segments_load.set_waker(waker.clone());
         self.in_app_subtitle_search_load.set_waker(waker.clone());
@@ -2169,6 +2219,11 @@ impl State {
         self.in_app_streams_load.set_waker(waker.clone());
         self.in_app_neighbours_load.set_waker(waker.clone());
         self.fetch_home = true;
+        // A web link is read before the app is built, so it is already waiting.
+        #[cfg(target_arch = "wasm32")]
+        let launching_link = self.pending_deep_link.is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        let launching_link = false;
         if !std::env::args().any(|arg| arg == "--snap" || arg == "--tree") {
             self.mpris = crate::mpris::Mpris::start();
         }
@@ -2185,20 +2240,30 @@ impl State {
         crate::bench::mark("bench.setup.cache");
         if self.is_signed_in() {
             self.home_started = true;
-            self.load_home();
-            if self.seerr_configured() {
-                self.refresh_seerr_badge();
-                self.test_seerr();
+            if launching_link {
+                // The link wins over the saved place, even once Home finally loads.
+                self.home_deferred = true;
+                self.pending_place = None;
+            } else {
+                self.load_home();
+                if self.seerr_configured() {
+                    self.refresh_seerr_badge();
+                    self.test_seerr();
+                }
+                // Start the restored page beside Home instead of waiting for Home to paint.
+                self.restore_pending_place();
             }
-            // Start the restored page beside Home instead of waiting for Home to paint.
-            self.restore_pending_place();
             // `setup` runs before the window's wake lane is connected. A fast answer would
-            // otherwise land with nowhere to go; ring once after the first frame is up.
-            let waker = waker.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(300));
-                waker();
-            });
+            // otherwise land with nowhere to go; ring once after the first frame is up. A page
+            // has no thread to sleep on and polls anyway.
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let waker = waker.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    waker();
+                });
+            }
         }
     }
 
@@ -2364,6 +2429,12 @@ impl State {
             crate::bench::lap("watching", t);
             answer
         });
+        // A snapshot already has the rails. On a page without JSPI refreshing all of them
+        // costs several frozen frames, so only Continue Watching is refreshed; the optional
+        // rails wait for a full load.
+        if LEAN_FETCH && self.home_from_cache {
+            return;
+        }
         self.home_rails.request((), move |()| {
             let t = crate::bench::timer();
             let answer = crate::home::load_rails(&client, &pins);
@@ -2867,9 +2938,13 @@ impl State {
         self.config.live_reminders = Some(self.live_reminders.clone());
         if self.persist {
             let config = self.config.clone();
+            #[cfg(not(target_arch = "wasm32"))]
             std::thread::spawn(move || {
                 let _ = config.save();
             });
+            // The web's save is a localStorage write, which is quick enough to do here.
+            #[cfg(target_arch = "wasm32")]
+            let _ = config.save();
         }
     }
 
@@ -2919,9 +2994,12 @@ impl State {
         self.config.live_reminders = Some(self.live_reminders.clone());
         if self.persist {
             let config = self.config.clone();
+            #[cfg(not(target_arch = "wasm32"))]
             std::thread::spawn(move || {
                 let _ = config.save();
             });
+            #[cfg(target_arch = "wasm32")]
+            let _ = config.save();
         }
     }
 
@@ -2937,9 +3015,63 @@ impl State {
 
     /// Remember the key the app asked Rune to focus. A card whose key matches records its
     /// drawn rect in `on_drawn_layout`, and the window paints the halo outside the rail's clip.
+    /// Wake the app after `delay`. The runtime's waker only wakes now, so a timed state
+    /// machine (Quick Connect's poll) needs its own timer: a thread on the desktop, a page
+    /// timeout on the web. Without this the app went to rest after the first poll answer and
+    /// never asked the server again.
+    pub(crate) fn wake_after(&self, delay: std::time::Duration) {
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        #[cfg(target_arch = "wasm32")]
+        {
+            use wasm_bindgen::JsCast;
+            let callback = wasm_bindgen::closure::Closure::once_into_js(move || waker());
+            if let Some(window) = web_sys::window() {
+                let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+                    callback.unchecked_ref(),
+                    delay.as_millis().min(i32::MAX as u128) as i32,
+                );
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::thread::spawn(move || {
+                std::thread::sleep(delay);
+                waker();
+            });
+        }
+    }
+
     pub fn note_focus(&mut self, key: String) {
+        // The connect card draws its border from these flags. A web text field focuses a hidden
+        // textarea, so Rune's focus key can be absent while the address is still the active
+        // field; the flags are the fallback the D-pad router reads.
+        if !self.is_signed_in() {
+            self.server.focused = key == "server";
+            self.user.focused = key == "username";
+            self.password.focused = key == "password";
+        }
         self.focused_key = Some(key);
         self.focused_card_rect = None;
+    }
+
+    /// The connect field that holds focus, when Rune reports no element key (a web text input's
+    /// hidden textarea is focused instead). Used only to let the TV router step from the field
+    /// the reader is actually in.
+    pub fn connect_field_focus(&self) -> Option<&'static str> {
+        if !self.is_signed_in() {
+            if self.password.focused {
+                return Some("password");
+            }
+            if self.user.focused {
+                return Some("username");
+            }
+            if self.server.focused {
+                return Some("server");
+            }
+        }
+        None
     }
 
     /// The key to focus after a big-screen launch or a route change, once that screen has data.
@@ -3399,7 +3531,7 @@ impl State {
         self.stop_hover_preview();
         self.hover_preview = Some(HoverPreview {
             item_id,
-            since: std::time::Instant::now(),
+            since: rune::time::Instant::now(),
             item: None,
             requested: false,
             tile: None,
@@ -3508,7 +3640,7 @@ impl State {
         if let Some(preview) = &mut self.hover_preview {
             preview.tile = Some(key.clone());
             preview.frame_ms = ms;
-            preview.tile_at = Some(std::time::Instant::now());
+            preview.tile_at = Some(rune::time::Instant::now());
         }
         if let Some(old) = old
             && old != key
@@ -3543,6 +3675,9 @@ impl State {
             return;
         }
         crate::history::export_csv(&self.history);
+        #[cfg(target_arch = "wasm32")]
+        self.show_toast("Downloaded letterboxd.csv.");
+        #[cfg(not(target_arch = "wasm32"))]
         self.show_toast("Exported letterboxd.csv to the cache.");
     }
 
@@ -4634,7 +4769,7 @@ impl State {
 mod tests {
     use super::*;
     use crate::handoff::PlaybackEvent;
-    use std::time::Instant;
+    use rune::time::Instant;
 
     fn state() -> State {
         State {
@@ -4657,6 +4792,7 @@ mod tests {
             person_show_all: false,
             hub_filter: rune::TextEdit::new(""),
             home_started: false,
+            home_deferred: false,
             image_cache: None,
             images: HashMap::new(),
             placeholders: HashMap::new(),
@@ -4880,6 +5016,8 @@ mod tests {
             in_app_next_focus: 0,
             in_app_next_offered: false,
             in_app_start: Latest::default(),
+            play_prefetch: Latest::default(),
+            prefetched_playback: None,
             trailer_loading: false,
             trailer_load: Latest::default(),
             in_app_segments: Vec::new(),
@@ -4903,6 +5041,8 @@ mod tests {
             in_app_audio_tracks: Vec::new(),
             in_app_audio_open: false,
             in_app_audio_chosen: false,
+            in_app_audio_index: None,
+            in_app_audio_for: None,
             in_app_video: None,
             in_app_container: None,
             in_app_stats: false,

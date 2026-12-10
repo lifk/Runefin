@@ -887,6 +887,12 @@ fn hero(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
     let poster = s
         .detail_image_key(&detail.item)
         .and_then(|key| super::poster_layers(s, &key, SurfaceFit::Fill))
+        // The card that opened the page already fetched this poster at card size; drawing that
+        // copy beats initials until the 520-wide one lands.
+        .or_else(|| {
+            s.image_key(&detail.item)
+                .and_then(|key| super::poster_layers(s, &key, SurfaceFit::Fill))
+        })
         .unwrap_or_else(|| placeholder(&detail.item, t));
     let poster = el()
         .key("detail-poster")
@@ -1285,7 +1291,10 @@ fn hero(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
             actions = actions.child(favorite).child(played);
             // Download is about the item this page opens: a film, or one episode. A series
             // page's action is its Next Up episode, the same one Play would start.
-            if !is_boxset && let Some(target) = detail.play_target().cloned() {
+            if !is_boxset
+                && s.downloads_supported()
+                && let Some(target) = detail.play_target().cloned()
+            {
                 // A series page downloads the episode Play would start, not the series.
                 let episode = !crate::state::is_playable(&detail.item);
                 let item = target;
@@ -1545,9 +1554,13 @@ fn ratings(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
                 .cursor(rune::Cursor::Pointer)
                 .on_press(move |_s: &mut State| {
                     let url = format!("https://www.imdb.com/title/{id}/");
+                    #[cfg(not(target_arch = "wasm32"))]
                     std::thread::spawn(move || {
                         let _ = State::open_url(&url);
                     });
+                    // The browser's `open` is already a page call, not a blocking one.
+                    #[cfg(target_arch = "wasm32")]
+                    let _ = State::open_url(&url);
                 })
                 .child(
                     text("IMDb")
@@ -1634,9 +1647,12 @@ fn provider_link(
         .cursor(rune::Cursor::Pointer)
         .on_press(move |_s: &mut State| {
             let url = url.clone();
+            #[cfg(not(target_arch = "wasm32"))]
             std::thread::spawn(move || {
                 let _ = State::open_url(&url);
             });
+            #[cfg(target_arch = "wasm32")]
+            let _ = State::open_url(&url);
         })
         .child(text(label.to_string()).font(type_::caption()).color(colour))
         .child(text("↗".to_string()).font(type_::caption()).color(colour))
@@ -1759,7 +1775,7 @@ fn collection(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
                 .image_key(item)
                 .and_then(|key| super::poster_layers(s, &key, SurfaceFit::Fill))
                 .unwrap_or_else(|| placeholder(item, t));
-            let id = item.id.clone();
+            let open_item = item.clone();
             let year = item
                 .production_year
                 .map(|year| year.to_string())
@@ -1776,7 +1792,7 @@ fn collection(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
                     .focus_visual(2.0)
                     .press_scale(0.98)
                     .cursor(rune::Cursor::Pointer)
-                    .on_press(move |s: &mut State| s.open_detail(id.clone()))
+                    .on_press(move |s: &mut State| s.open_detail_item(open_item.clone()))
                     .child(
                         el().w(176.0)
                             .h(264.0)
@@ -1814,7 +1830,7 @@ fn collections_row(s: &State, t: &tok::Theme) -> Option<El> {
         .gap(6.0)
         .flex_wrap();
     for collection in &s.detail_collections {
-        let id = collection.id.clone();
+        let open_item = collection.clone();
         chips = chips.child(
             el().key(format!("detail-collection-{}", collection.id))
                 .role("button")
@@ -1835,7 +1851,7 @@ fn collections_row(s: &State, t: &tok::Theme) -> Option<El> {
                         .font(type_::caption())
                         .color(t.text_secondary),
                 )
-                .on_press(move |s: &mut State| s.open_detail(id.clone())),
+                .on_press(move |s: &mut State| s.open_detail_item(open_item.clone())),
         );
     }
     Some(
