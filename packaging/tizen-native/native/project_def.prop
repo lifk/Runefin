@@ -1,0 +1,11 @@
+APPNAME = runefin_tizen
+
+type = sharedLib
+profile = iot-headed-6.0
+
+USER_SRCS = src/runefin_tizen.c
+USER_DEFS =
+USER_INC_DIRS = inc
+USER_OBJS =
+USER_LIBS = elementary ecore_evas
+USER_EDCS =

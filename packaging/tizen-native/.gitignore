@@ -1,0 +1,5 @@
+/out/
+/host/bin/
+/host/obj/
+/native/Release/
+/wgpu/target/
