@@ -66,7 +66,8 @@ web wrapper and does not embed a second render stack.
   with QWERTY, shift, digits/symbols, space, backspace, Enter, Next and Hide, plus a masked Show
   toggle for passwords. It edits the field directly, so the Steam overlay keyboard is not needed.
   Settings → Interface → On-screen keyboard chooses Auto (big screen), On demand (Menu/Start on a
-  field) or Off. The sheet is a D-pad focus group and every key is named for screen readers.
+  field) or Off. The sheet is a D-pad keyboard with row and lane navigation (Up/Down move
+  between rows) and every key is named for screen readers.
 - Keyboard shortcut sheet (`?`): search, playback, subtitles, live channels, volume, menus,
   fullscreen and navigation. Player actions can be remapped in Settings → Keyboard; a duplicate
   binding is refused.

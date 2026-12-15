@@ -509,8 +509,9 @@ digits/symbols, space, backspace, Enter, Next and Hide, plus a masked Show toggl
 It edits the field's `TextEdit` directly and keeps every key a named, focusable button, so the
 D-pad, a CEC remote and a screen reader all work without the Steam overlay keyboard. Settings →
 Interface → On-screen keyboard is Auto (the TV layout: Enter or Menu/Start), On demand (Menu/Start
-only) or Off. The sheet is a modal focus group: Escape/Back hides it and returns focus to the field,
-and the page underneath does not move.
+only) or Off. The sheet is a modal directional focus scope: Left/Right move along a key row,
+Up/Down move between rows by the key's laid-out lane, Escape/Back hides it and returns focus to
+the field, and the page underneath does not move.
 
 **Images.** Geometry first: reserve the box from the aspect ratio, paint a blurred 27×17
 placeholder, crossfade over 200 ms. Rune's `ImageCache` decodes on its own worker and dedupes by

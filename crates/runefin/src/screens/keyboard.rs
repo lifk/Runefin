@@ -225,7 +225,9 @@ pub(super) fn keyboard(s: &State) -> El {
         .shadow(10.0, 28.0, t.shadow_soft)
         .role("dialog")
         .label("On-screen keyboard")
-        .focus_group()
+        // Move between keys by laid-out row and column: Up/Down reach the key in the row
+        // above/below, not the next key in document order.
+        .directional_focus()
         .child(header)
         .child(strip)
         .child(grid)
@@ -330,4 +332,58 @@ fn key_button(
         .child(text(label.to_string()).font(font).color(t.text))
         .on_key(keyed)
         .on_press(press)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::state::{State, TextTarget};
+    use rune::{Env, Key, KeyEvent, Runtime};
+
+    #[test]
+    fn on_screen_keyboard_moves_up_and_down_lanes() {
+        let env = Env {
+            system_dark: true,
+            scale: 1.5,
+        };
+        let mut state = State::from_config(crate::config::Config::fresh());
+        state.big_screen = true;
+        state.keyboard.open_for("server", TextTarget::ConnectServer);
+        let mut rt = Runtime::new(state, crate::view, (1280.0, 720.0), env);
+        rt.poll = Some(crate::poll);
+        rt.on_key = Some(crate::on_key);
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.focused_key().as_deref(), Some("osk-a"));
+
+        rt.key(KeyEvent {
+            key: Key::Down,
+            mods: Default::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.focused_key().as_deref(),
+            Some("osk-z"),
+            "Down goes to the bottom row under A"
+        );
+        rt.key(KeyEvent {
+            key: Key::Up,
+            mods: Default::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.focused_key().as_deref(),
+            Some("osk-a"),
+            "Up returns to the top row above Z"
+        );
+        rt.key(KeyEvent {
+            key: Key::Right,
+            mods: Default::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.focused_key().as_deref(),
+            Some("osk-s"),
+            "Right moves across the row"
+        );
+    }
 }
