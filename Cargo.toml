@@ -61,8 +61,8 @@ debug = 1
 # Rune's vendored crates: its workspace patches these crates to its own copies, and a downstream
 # workspace must list the same patch set at the same fork rev. See the fork's root Cargo.toml.
 [patch.crates-io]
-wgpu = { git = "https://github.com/lifk/rune", rev = "9dc03a67ebb8b573bc2c648be92ca26066ecf58f" }
-wgpu-hal = { git = "https://github.com/lifk/rune", rev = "9dc03a67ebb8b573bc2c648be92ca26066ecf58f" }
-naga = { git = "https://github.com/lifk/rune", rev = "9dc03a67ebb8b573bc2c648be92ca26066ecf58f" }
-winit = { git = "https://github.com/lifk/rune", rev = "9dc03a67ebb8b573bc2c648be92ca26066ecf58f" }
-parley_engine = { git = "https://github.com/lifk/rune", rev = "9dc03a67ebb8b573bc2c648be92ca26066ecf58f" }
+wgpu = { git = "https://github.com/lifk/rune", rev = "a0ea2a293e6dbfabf0e58dc64002d1c817dba932" }
+wgpu-hal = { git = "https://github.com/lifk/rune", rev = "a0ea2a293e6dbfabf0e58dc64002d1c817dba932" }
+naga = { git = "https://github.com/lifk/rune", rev = "a0ea2a293e6dbfabf0e58dc64002d1c817dba932" }
+winit = { git = "https://github.com/lifk/rune", rev = "a0ea2a293e6dbfabf0e58dc64002d1c817dba932" }
+parley_engine = { git = "https://github.com/lifk/rune", rev = "a0ea2a293e6dbfabf0e58dc64002d1c817dba932" }
