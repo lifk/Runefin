@@ -118,7 +118,7 @@ jobs:
 
       - name: Shell scripts parse
         run: |
-          for f in scripts/*.sh packaging/flatpak/*.sh packaging/modes/*.sh packaging/modes/runefin-mode; do
+          for f in scripts/*.sh packaging/flatpak/*.sh packaging/modes/*.sh packaging/modes/runefin-mode packaging/tizen-native/*.sh; do
             bash -n "$f" || exit 1
           done
 

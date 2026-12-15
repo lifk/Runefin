@@ -1,8 +1,9 @@
-# Tizen native Phase 0 probe
+# Tizen native probe and Phase 1 shell
 
-Status: **builds for arm and aarch64; not yet run on the TV.** This is the go/no-go probe from
-`docs/design-tizen-native.md`: it asks whether a wgpu surface can render into the Wayland surface
-behind an ElmSharp window.
+Status: **probe and Phase 1 shell build for arm; both installed and launched on the S90C on
+2026-12-15. The on-screen rendering check is still pending.** The probe is the go/no-go from `docs/design-tizen-native.md`: it asks
+whether a wgpu surface can render into the Wayland surface behind an ElmSharp window. The
+`shell/` project is the Phase 1 .NET host for `crates/runefin-tizen`.
 
 The probe has three parts:
 
@@ -17,6 +18,26 @@ The probe has three parts:
 
 On success the screen is the wgpu clear colour (blue). On failure the label shows the code or the
 wgpu error.
+
+## Phase 1 shell
+
+`shell/` is the ElmSharp host that loads the real Runefin app: it calls the C surface probe as
+`librunefin_surface.so`, starts `librunefin_tizen.so` (`crates/runefin-tizen`) with the Evas
+window's Wayland handles, drives `runefin_tizen_frame` from `EcoreAnimator`, maps remote keys to
+the C ABI key enum, and forwards resize/pause/resume/terminate. On start failure it shows a label
+with the C ABI error instead of a blank screen.
+
+Build the C probe first (`build.sh native arm`), then the shell + Rust cdylib + package:
+
+```sh
+TIZEN_HOME=/path/to/tizen-studio DOTNET=/path/to/dotnet \
+  packaging/tizen-native/build-shell.sh arm
+```
+
+`out/` receives `librunefin_app-<arch>.so` (stripped Rust cdylib) and
+`org.runefin.app-<arch>.tpk` with `lib/librunefin_surface.so` and `lib/librunefin_tizen.so`.
+The arm build was cross-checked against the Tizen 6.0 rootstrap on the host; the S90C's shell
+reports `armv7l`, so `arm` is the first target.
 
 ## Toolchain
 
@@ -53,8 +74,17 @@ Repeat with `aarch64` for a 64-bit TV. `out/` receives
 Read the TV's architecture from the `capability:` sdb service (the react-native-tizen CLI's
 `readCapabilities` is the ready-made client), then sign and install the matching tpk:
 
+Probe:
+
 ```sh
 rn-tizen install packaging/tizen-native/out/org.runefin.probe-arm.tpk \
+  --device <tv>:26201 --author <author.p12> --distributor <distributor.p12> --launch
+```
+
+Phase 1 shell:
+
+```sh
+rn-tizen install packaging/tizen-native/out/org.runefin.app-arm.tpk \
   --device <tv>:26201 --author <author.p12> --distributor <distributor.p12> --launch
 ```
 
@@ -64,8 +94,8 @@ DUID.
 
 ## What the probe tells us
 
-- **Blue:** wgpu acquired the Evas window's `wl_surface`; Phase 0 passes. The next step is the
-  Tizen arm in Rune's embedded host.
+- **Blue:** wgpu acquired the Evas window's `wl_surface`; Phase 0 passes. The Phase 1 shell can
+  then be installed and tried.
 - **A label with a code:** the C probe could not find the Ecore Wayland ABI, or wgpu refused the
   surface; the label names the failure. The note lists the fallbacks (ELM `GLView`, a
   `wl_subsurface`, an alpha window with a transparent Evas canvas).

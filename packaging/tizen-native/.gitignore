@@ -3,3 +3,5 @@
 /host/obj/
 /native/Release/
 /wgpu/target/
+/shell/bin/
+/shell/obj/

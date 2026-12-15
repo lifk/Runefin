@@ -4,8 +4,14 @@ Date: 2026-12-13
 Status: **toolchain and probes build; not yet run on the TV** (the TV was offline at the end of
 this session). Follow-up 2026-12-15: the TV is the 2023 `TQ77S93CATXXC` at 3840×2160, and its
 shell reports `Linux localhost 5.4.77 … armv7l GNU/Linux`, so the first install target is the
-32-bit `arm` probe (`org.runefin.probe-arm.tpk`), not `aarch64`. This is the Phase 0 work from
-`docs/design-tizen-native.md`.
+32-bit `arm` probe (`org.runefin.probe-arm.tpk`), not `aarch64`. The Phase 1 host seam also
+cross-builds for armv7 against the Tizen 6.0 rootstrap (`cargo build --release --target
+armv7-unknown-linux-gnueabi -p runefin-tizen`), and `build-shell.sh arm` packages
+`org.runefin.app-arm.tpk` with the .NET shell and both native libraries; the fork follow-up
+`9dc03a67e` widens `rune-media` dmabuf metadata for 32-bit Linux. Both the arm probe and the
+Phase 1 shell TPK installed and launched on the S90C through `rn-tizen install --device
+<tv>:26201 --launch`; the screen result still needs a visual check. This is the Phase 0 work
+from `docs/design-tizen-native.md`.
 
 ## Toolchain
 
@@ -123,10 +129,13 @@ pair). That also tells us which ABI the TV's Tizen 9 stack has.
 
 ## Next
 
-1. Power the TV and install `out/org.runefin.probe-arm.tpk` (the TV reports `armv7l`). A direct
-   `capability:` handshake from this host closed before the banner; use the Apps2Samsung/RN CLI
-   route or its tunnel when re-reading `cpu_arch` before an install.
-2. Blue screen = wgpu acquired the Evas window's `wl_surface`; black or a label = read the
-   error. If the Evas canvas overwrites the wgpu buffer, try the ELM GLView surface, a
-   `wl_subsurface`, or an alpha window with a transparent Evas canvas.
-3. Only then add the Tizen arm to Rune's embedded host (`docs/design-tizen-native.md` §4.3).
+1. The arm probe and Phase 1 shell have installed and launched on the S90C; the next step is
+   to read the screen result (`org.runefin.probe-arm.tpk`: blue = wgpu acquired the Evas
+   window's `wl_surface`; `org.runefin.app-arm.tpk`: the Runefin connect screen and remote
+   navigation). The direct `26101` capability handshake from this host closes before the
+   banner; port `26201` answers `cpu_arch:armv7`, `core_abi:arm_32`, `platform_version:9.0`.
+2. If the probe is black or shows a label, try the ELM GLView surface, a `wl_subsurface`, or an
+   alpha window with a transparent Evas canvas.
+3. If the shell fails to draw, check the shell's error label/console for the C ABI error, then
+   continue through Home, detail, library, D-pad/Back and 60 fps checks in
+   `docs/design-tizen-native.md` §4.3–4.5.

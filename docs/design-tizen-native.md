@@ -1,6 +1,6 @@
 # Runefin on Tizen TV — native target design
 
-Status: **Phase 0 probe built; Phase 1 host seam landed on the host; not yet run on the TV.**
+Status: **Phase 0 probe and Phase 1 .NET shell build and install/launch on the S90C; on-screen verification is still pending.**
 The target S90C reports `armv7l`, so the 32-bit `arm` probe and build come first. Nothing here
 changes the shipping web or desktop targets until the on-TV checks pass.
 
@@ -222,10 +222,10 @@ dotnet build -c Release          # bin/Release/tizen80/<id>-<version>.tpk
 Manifest:
 
 ```xml
-<manifest package="RunefinTv1.Runefin" version="0.5.1" api-version="6.0"
+<manifest package="org.runefin.app" version="0.5.1" api-version="6.0"
           xmlns="http://tizen.org/ns/packages">
   <profile name="tv" />
-  <ui-application appid="RunefinTv1.Runefin" exec="Runefin.dll"
+  <ui-application appid="org.runefin.app" exec="Runefin.dll"
                   type="dotnet" launch_mode="single" hw-acceleration="on" ...>
     ...
   </ui-application>
@@ -241,9 +241,13 @@ cargo build --release --target armv7-unknown-linux-gnueabi \
 # Tizen 6.0 rootstrap sysroot/GCC; cdylib links only the runtime libs it uses
 ```
 
-Copy `librunefin_tizen.so` into the `.tpk`'s `lib/` (the Tizen loader finds it; the shell's
-`DllImport("runefin_tizen")` resolves it). `cargo test -p runefin-tizen` exercises the key
-map, argument validation and unstarted no-op contract on the host.
+Copy `librunefin_tizen.so` and the C surface probe `librunefin_surface.so` into the `.tpk`'s
+`lib/` (the Tizen loader finds them; the shell's `DllImport` names resolve to those files).
+`packaging/tizen-native/build-shell.sh` performs the cross build, strips the Rust library,
+builds the .NET shell and packages `out/org.runefin.app-<arch>.tpk`. `cargo test -p
+runefin-tizen` exercises the key map, argument validation and unstarted no-op contract on the
+host. The armv7 TPK was installed and launched on the S90C via `rn-tizen install`; a visual
+screen check is still needed.
 
 Signing:
 

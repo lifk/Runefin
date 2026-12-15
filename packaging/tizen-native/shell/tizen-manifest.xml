@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest package="org.runefin.app" version="0.5.1" api-version="6.0" xmlns="http://tizen.org/ns/packages">
+  <profile name="tv" />
+  <ui-application appid="org.runefin.app" exec="Runefin.dll" multiple="false" nodisplay="false" taskmanage="true" type="dotnet" launch_mode="single" hw-acceleration="on">
+    <label>Runefin</label>
+    <icon>icon.png</icon>
+  </ui-application>
+  <privileges>
+    <privilege>http://tizen.org/privilege/display</privilege>
+    <privilege>http://tizen.org/privilege/internet</privilege>
+  </privileges>
+</manifest>
