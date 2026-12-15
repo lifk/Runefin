@@ -28,7 +28,9 @@ desktop = [
     "rune/wayland-csd-frame",
 ]
 # Native Tizen embedded host: no GStreamer, D-Bus, gamepad or desktop window run loop.
-tizen = []
+# TV Tizen 9 has GLES/EGL on Wayland and no Vulkan driver, so the Tizen build links Rune's GLES
+# backend and the shell selects it with RUNE_GPU_BACKEND=gl.
+tizen = ["rune/gles"]
 # Web: JSPI task fibers. Off for a browser without WebAssembly.promising (Tizen 9's Chromium
 # M120): requests then take the blocking XHR path and task work runs in timer slices.
 jspi = ["rune/jspi"]

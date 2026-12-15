@@ -1,8 +1,9 @@
 # Runefin on Tizen TV — native target design
 
-Status: **Phase 0 probe and Phase 1 .NET shell build and install/launch on the S90C; on-screen verification is still pending.**
-The target S90C reports `armv7l`, so the 32-bit `arm` probe and build come first. Nothing here
-changes the shipping web or desktop targets until the on-TV checks pass.
+Status: **Phase 0 surface stack and the Phase 1 .NET shell are running on the S90C; visual
+screen/input/60 fps checks and AVPlay are still pending.** The target S90C reports `armv7l`, so the
+32-bit `arm` probe and build come first. Nothing here changes the shipping web or desktop targets
+until the on-TV checks pass.
 
 Date: 2026-12-10
 Target: Samsung Tizen 9.0 TVs from 2021 on; first device `TQ77S93CATXXC` (S90C 77").
@@ -151,10 +152,21 @@ window the host owns, and its desktop raw-window-handle path accepts a matched W
 display/window pair. The Tizen target uses that existing path rather than a new Rune
 `target_os` arm:
 
-- **Surface.** The C probe turns the ElmSharp window into `wl_display`/`wl_surface`;
-  `LayerHost::from_window_handle_app` creates the wgpu GLES surface from those handles.
-- **GPU.** wgpu GLES on the Mali-G51; no Vulkan assumption. The web build already proves
-  Rune's renderer on WebGL2 on this GPU; a native GLES context should be at least as good.
+- **Surface.** The C probe turns the ElmSharp window into `wl_display`/`wl_surface`:
+  `evas_object_evas_get(win)` → `ecore_evas_ecore_evas_get(evas)` →
+  `ecore_evas_wayland2_window_get` → `ecore_wl2_window_display_get`/`ecore_wl2_display_get`
+  and `ecore_wl2_window_surface_get`. (`ecore_evas_object_ecore_evas_get` only handles
+  `ecore_evas_object_image_new` canvases and returns NULL for an ElmSharp window.) The library
+  registers the `wl_display` with Rune and `LayerHost::from_window_handle_app` creates the wgpu
+  GLES surface from those handles.
+- **GPU.** wgpu GLES on the Mali-G51; no Vulkan assumption. Tizen 9's EGL client extensions do
+  not include `EGL_EXT_platform_wayland`, and `EGL_DEFAULT_DISPLAY` exposes only 28 pbuffer
+  configs (no `EGL_WINDOW_BIT`). The window-capable display (28 configs, 16 with
+  `EGL_WINDOW_BIT`) is the one returned by `eglGetDisplay(wl_display)`, so the embedded Rune
+  path registers the raw display handle and `wgpu-hal` uses it for EGL on Wayland without
+  requiring the platform extension. `runefin_tizen_start` selects `RUNE_GPU_BACKEND=gl` with
+  native `std::env::set_var` (a .NET `Environment.SetEnvironmentVariable` does not update the
+  native environment); the `tizen` Cargo feature links `rune/gles`.
 - **Frames.** `LayerHost::frame()` renders into the surface and reports whether it drew,
   whether animation continues, and the next wake deadline. The shell's animator calls it;
   no winit event loop on Tizen.
@@ -246,8 +258,9 @@ Copy `librunefin_tizen.so` and the C surface probe `librunefin_surface.so` into 
 `packaging/tizen-native/build-shell.sh` performs the cross build, strips the Rust library,
 builds the .NET shell and packages `out/org.runefin.app-<arch>.tpk`. `cargo test -p
 runefin-tizen` exercises the key map, argument validation and unstarted no-op contract on the
-host. The armv7 TPK was installed and launched on the S90C via `rn-tizen install`; a visual
-screen check is still needed.
+host. The armv7 TPK installs and launches on the S90C via `rn-tizen install`; on the TV the
+C surface probe returns 0, `runefin_tizen_start` returns 0, and the shell's animator keeps
+calling `frame()`. The visual screen, remote-input and frame-pacing checks are still pending.
 
 Signing:
 

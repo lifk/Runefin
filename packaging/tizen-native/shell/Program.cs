@@ -204,13 +204,17 @@ internal sealed class ShellApp : CoreUIApplication
             return;
         Console.Error.WriteLine("Runefin: " + text);
         window.BackgroundColor = Color.Black;
+        var labelWidth = Math.Max(200, width - 160);
         errorLabel = new Label(window)
         {
-            Text = text,
             Color = Color.White,
+            SlideMode = LabelSlideMode.None,
+            LineWrapType = WrapType.Mixed,
+            LineWrapWidth = labelWidth,
         };
+        errorLabel.Text = text;
         errorLabel.Move(80, 80);
-        errorLabel.Resize(Math.Max(200, width - 160), 300);
+        errorLabel.Resize(labelWidth, Math.Min(900, Math.Max(300, height - 160)));
         errorLabel.Show();
     }
 

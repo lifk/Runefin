@@ -2252,6 +2252,7 @@ dependencies = [
  "wayland-protocols",
  "web-sys",
  "wgpu",
+ "wgpu-core",
  "windows",
  "windows-sys 0.61.2",
 ]

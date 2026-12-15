@@ -8,6 +8,8 @@ use rune::{App, AppSpec};
 
 pub use crate::state::State;
 pub use rune::embed::LayerHost;
+#[cfg(target_os = "linux")]
+pub use rune::embed::set_linux_display_handle;
 pub use rune::raw_window_handle;
 pub use rune::{Key, KeyEvent, Mods, Waker};
 

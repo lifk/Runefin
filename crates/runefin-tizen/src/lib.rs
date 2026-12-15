@@ -15,6 +15,7 @@ use runefin::tizen::{
     raw_window_handle::{
         RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle,
     },
+    set_linux_display_handle,
 };
 
 /// Physical pixels and display scale of the Evas window. The logical viewport is
@@ -74,7 +75,11 @@ fn stop_current() {
     if let Some(mut previous) = previous {
         previous.host.runtime_mut().state.shutdown();
         previous.host.detach_surface();
+        drop(previous);
     }
+    // The shell owns the Evas display connection; clear Rune's registration before it can go
+    // away so no cached GLES instance outlives the pointer.
+    set_linux_display_handle(None);
 }
 
 /// Starts the embedded app on the Wayland surface behind the ElmSharp window. Returns 0 when
@@ -115,9 +120,18 @@ pub unsafe extern "C" fn runefin_tizen_start(
     } else {
         1.0
     };
+    // Tizen TVs expose GLES/EGL on Wayland, not Vulkan. Rune reads this when it creates its GPU
+    // instance below; .NET's managed Environment.SetEnvironmentVariable does not reach the native
+    // environment, so set it here on the host side.
+    // SAFETY: called from the UI thread before Rune starts any GPU workers, and Rune is the only
+    // reader of RUNE_GPU_BACKEND in this process.
+    unsafe { std::env::set_var("RUNE_GPU_BACKEND", "gl") };
     stop_current();
     let raw_display = RawDisplayHandle::Wayland(WaylandDisplayHandle::new(display));
     let raw_window = RawWindowHandle::Wayland(WaylandWindowHandle::new(window));
+    // Rune's Linux GLES/EGL instance needs the live Wayland display connection, not just the raw
+    // handle passed to surface creation; the shell keeps it alive until the stop call.
+    set_linux_display_handle(Some(raw_display));
     let viewport = viewport((config.width, config.height), scale);
     let wake: Waker = Arc::new(|| {});
     let app = runefin::tizen::app(config.big_screen != 0);
@@ -141,6 +155,7 @@ pub unsafe extern "C" fn runefin_tizen_start(
             0
         }
         Err(message) => {
+            set_linux_display_handle(None);
             set_error(format!("surface setup failed: {message}"));
             -5
         }

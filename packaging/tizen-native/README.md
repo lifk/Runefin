@@ -1,16 +1,18 @@
 # Tizen native probe and Phase 1 shell
 
-Status: **probe and Phase 1 shell build for arm; both installed and launched on the S90C on
-2026-12-15. The on-screen rendering check is still pending.** The probe is the go/no-go from `docs/design-tizen-native.md`: it asks
+Status: **probe and Phase 1 shell build for arm; the Phase 1 shell initializes its GPU surface
+on the S90C (`surface=0`, `runefin_tizen_start=0`, frame loop running). Visual screen/input
+checks are still pending.** The probe is the go/no-go from `docs/design-tizen-native.md`: it asks
 whether a wgpu surface can render into the Wayland surface behind an ElmSharp window. The
 `shell/` project is the Phase 1 .NET host for `crates/runefin-tizen`.
 
 The probe has three parts:
 
 - `native/` — a Tizen shared library that gets the `wl_display` and `wl_surface` behind the
-  host's `Evas_Object*` (`ecore_evas_object_ecore_evas_get` → `Ecore_Wl2_Window`). The Tizen 6.0
-  iot-headed rootstrap has the headers but not `libecore_wl2`, so the symbols are resolved with
-  `dlopen` (with a v1 Ecore Wayland fallback).
+  host's `Evas_Object*` (`evas_object_evas_get` → `ecore_evas_ecore_evas_get` →
+  `ecore_evas_wayland2_window_get` → `Ecore_Wl2_Window`). The Tizen 6.0 iot-headed rootstrap has
+  the headers but not `libecore_wl2`, so the symbols are resolved with `dlopen` (with a v1 Ecore
+  Wayland fallback).
 - `wgpu/` — a Rust `cdylib` that creates a wgpu 30 GLES surface from those two pointers, clears
   it once, and exports the error text for the host to display.
 - `host/` — a .NET Tizen TV app (ElmSharp) that calls the C probe, then wgpu, and shows a label
@@ -113,3 +115,10 @@ DUID.
 - wgpu 30's GLES/Wayland path needs the `wl_display` as the instance's display handle, and the
   wrapper must be `Send + Sync`. `get_current_texture` returns a `CurrentSurfaceTexture` enum;
   present with `queue.present(frame)`.
+- Tizen 9's Bifrost EGL has no `EGL_EXT_platform_wayland`; `eglGetDisplay(NULL)` exposes only
+  pbuffer configs, while `eglGetDisplay(wl_display)` exposes the 16 window-capable configs.
+  Rune's embedded Linux path registers the `wl_display` and `wgpu-hal` uses it as the EGL
+  display. `runefin_tizen_start` sets `RUNE_GPU_BACKEND=gl` natively because .NET's managed
+  `Environment.SetEnvironmentVariable` does not reach native `getenv`.
+- The shell's error `Label` must set `SlideMode = LabelSlideMode.None` and a wrap type; the
+  default slides long text and only shows a fragment at a time.

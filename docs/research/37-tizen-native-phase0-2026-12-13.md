@@ -127,15 +127,45 @@ pair). That also tells us which ABI the TV's Tizen 9 stack has.
   `rn-tizen install <tpk> --author ... --distributor ... --device <tv>:26201 --launch` signs
   and installs.
 
+## Follow-up 2026-12-15: first Runefin frame path on the S90C
+
+The screen was inspected through Vetro's root `/exec` endpoint (`http://<tv>:8099/exec`),
+which lets the host run commands on the TV and read the app's staging/error files; the
+remaining checks do not need a photo of the TV.
+
+What blocked the first shell builds, in order:
+
+1. `ecore_evas_object_ecore_evas_get(window)` returned NULL; it is only for
+   `ecore_evas_object_image_new`. The working path is
+   `evas_object_evas_get(win)` → `ecore_evas_ecore_evas_get(evas)` →
+   `ecore_evas_wayland2_window_get`, then `ecore_wl2_display_get`
+   and `ecore_wl2_window_surface_get`. This fixed `surface code=-1`.
+2. `runefin`'s `tizen` feature did not enable Rune's GLES backend, and Tizen has no Vulkan
+   driver: the wgpu instance had no backends to create a surface on. `tizen = ["rune/gles"]`
+   plus selecting `RUNE_GPU_BACKEND=gl` fixes that. `.NET`'s
+   `Environment.SetEnvironmentVariable` only changes the managed environment and is invisible to
+   native `getenv`; the variable is set with `std::env::set_var` in `runefin_tizen_start`.
+3. Rune's desktop `LayerHost` created EGL without a Linux display handle. Rune fork
+   `a0ea2a293` adds `rune::embed::set_linux_display_handle` for a raw host-owned display
+   connection and binds GLES instances to it; `runefin-tizen` registers the `wl_display` before
+   starting the host and clears it on stop/failure.
+4. Tizen 9's Bifrost EGL client extensions are `EGL_EXT_client_extensions EGL_EXT_platform_base
+   EGL_KHR_client_get_all_proc_addresses` (no `EGL_EXT_platform_wayland`). `eglGetDisplay(NULL)`
+   initializes EGL 1.5 but exposes only 28 pbuffer configs (`win=0`). Passing the raw
+   `wl_display` pointer to `eglGetDisplay` gives the real display: EGL 1.5, 28 configs, 16 with
+   `EGL_WINDOW_BIT` (16 ES2/ES3 window configs), 28 pbuffer, 28 `EGL_NATIVE_RENDERABLE`.
+   Rune fork `4a7bd4567`/`21e0bc817` accept window-only configs on Wayland, and `5f7e95202`
+   makes `wgpu-hal` use `eglGetDisplay(wl_display)` on Wayland when the platform extension is
+   unavailable.
+
+On the TV the shell now reports `surface=0`, `runefin_tizen_start=0` and `running`, stays
+alive in the foreground (pid in `ps`, CPU active in `top`), and drives `frame()` from the
+`EcoreAnimator`. Still to check: the visible Runefin screen, D-pad/Back input, frame pacing
+(`RUNE_FRAME_LOG` / frame timing) and AVPlay. The old probe (`blue`) and spike packages remain
+installed on the TV from earlier tests.
+
 ## Next
 
-1. The arm probe and Phase 1 shell have installed and launched on the S90C; the next step is
-   to read the screen result (`org.runefin.probe-arm.tpk`: blue = wgpu acquired the Evas
-   window's `wl_surface`; `org.runefin.app-arm.tpk`: the Runefin connect screen and remote
-   navigation). The direct `26101` capability handshake from this host closes before the
-   banner; port `26201` answers `cpu_arch:armv7`, `core_abi:arm_32`, `platform_version:9.0`.
-2. If the probe is black or shows a label, try the ELM GLView surface, a `wl_subsurface`, or an
-   alpha window with a transparent Evas canvas.
-3. If the shell fails to draw, check the shell's error label/console for the C ABI error, then
-   continue through Home, detail, library, D-pad/Back and 60 fps checks in
-   `docs/design-tizen-native.md` §4.3–4.5.
+1. Visually confirm the Runefin connect screen on the S90C, then exercise Home, detail, library,
+   D-pad/Back and 60 fps checks in `docs/design-tizen-native.md` §4.3–4.5.
+2. Start Phase 2: `player_tizen` over AVPlay and the video hole/compositing contract.
