@@ -58,8 +58,11 @@ debug = 1
 # Bump deliberately, one commit, and rerun `scripts/snapshots.sh` before and after.
 # https://github.com/anomalyco/rune/commit/f5def6d4f9259580cbbd6472498e4de6b4d754b6
 
-# Upstream's flat-tree fix: AccessKit items read their own `size_of_set` before falling back to
-# the container's, so levelled items in a flat tree report their own level's setsize to Linux
-# AT-SPI. Rune's workspace patches its vendored copy; a downstream workspace must patch it too.
+# Rune's vendored crates: its workspace patches these crates to its own copies, and a downstream
+# workspace must list the same patch set at the same fork rev. See the fork's root Cargo.toml.
 [patch.crates-io]
-accesskit_atspi_common = { git = "https://github.com/lifk/rune", rev = "f9aa9b0a4b83dc5f7d3e751271ce98902969ae06" }
+wgpu = { git = "https://github.com/lifk/rune", rev = "bc6b11f6e7106fb0857b7e366043afd015cb6d2d" }
+wgpu-hal = { git = "https://github.com/lifk/rune", rev = "bc6b11f6e7106fb0857b7e366043afd015cb6d2d" }
+naga = { git = "https://github.com/lifk/rune", rev = "bc6b11f6e7106fb0857b7e366043afd015cb6d2d" }
+winit = { git = "https://github.com/lifk/rune", rev = "bc6b11f6e7106fb0857b7e366043afd015cb6d2d" }
+parley_engine = { git = "https://github.com/lifk/rune", rev = "bc6b11f6e7106fb0857b7e366043afd015cb6d2d" }

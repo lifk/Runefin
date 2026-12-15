@@ -1902,11 +1902,11 @@ pub fn run_native() {
                 library.missing_total = Some(2);
                 library.unaired_total = Some(1);
                 library.attention_open = true;
-                library.set_scroll_y(900.0);
                 s.route = Route::Library {
                     id: library.id.clone(),
                 };
                 s.library = Some(library);
+                s.scroll_library_to(900.0);
             }),
             #[cfg(debug_assertions)]
             ("playlist-create", |s| {
@@ -8588,16 +8588,21 @@ mod tests {
             system_dark: true,
             scale: 1.5,
         };
-        let mut state = library_state(12);
+        let mut state = library_state(60);
         if let Some(library) = &mut state.library {
             library.unwatched_total = Some(5);
             library.missing_total = Some(2);
             library.unaired_total = Some(1);
-            library.set_scroll_y(900.0);
         }
         let mut rt = Runtime::new(state, view, (1280.0, 800.0), env);
         rt.frame(0.0);
         assert!(rt.find("library-attention").is_some(), "the badge appears");
+        rt.wheel(700.0, 400.0, -1200.0);
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.update(|_, tx| tx.settle());
+        rt.frame(0.016);
         assert!(
             rt.find("library-top").is_some(),
             "the pill appears when deep"

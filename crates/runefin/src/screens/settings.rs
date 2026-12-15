@@ -248,7 +248,7 @@ fn settings_nav(t: &tok::Theme) -> El {
                         .child(icon(glyph, 15.0).color(t.text_secondary))
                         .child(text(label).font(type_::label()).color(t.text_secondary)),
                 )
-                .on_press_tx(move |_s: &mut State, tx: &mut rune::Tx| {
+                .on_press(move |_s: &mut State, tx: &mut rune::Tx| {
                     tx.focus(first, true);
                     tx.scroll_center(target);
                 }),
@@ -1791,7 +1791,7 @@ pub(super) fn settings_screen(s: &State) -> El {
                     .color(t.text),
                 )
                 .cursor(rune::Cursor::Pointer)
-                .on_press_tx(|_s: &mut State, tx: &mut rune::Tx| tx.quit()),
+                .on_press(|_s: &mut State, tx: &mut rune::Tx| tx.quit()),
         )
         .child(
             text("This install")

@@ -2578,7 +2578,7 @@ fn menu_row_tx(
             .focus_visual(2.0)
             .cursor(rune::Cursor::Pointer)
             .press_scale(0.99)
-            .on_press_tx(on)
+            .on_press(on)
             .child(
                 text(label.to_string())
                     .font(type_::label())

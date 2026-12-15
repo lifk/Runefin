@@ -619,6 +619,8 @@ inhibitor uses `systemd-inhibit` when present and otherwise calls `org.freedeskt
 through the `zbus` connection the MPRIS service already owns, because the Freedesktop runtime a
 Flatpak runs on does not ship the binary. Neither adds an async runtime, web view or render stack.
 
+**Developer tooling.** The native `rune` dependency enables `tooling` (Rune's headless `--snap`/`--tree`/`--script` flags, plus its `rune-preview` crate and `rustc-demangle`) and `png` (Rune's compressed PNG writer, whose crate is already in the graph through `image`). With `default-features = false`, Rune does not parse tooling flags in debug builds without `devtools`/`tooling`, and falls back to a stored-block PNG writer without `png`; `scripts/snapshots.sh` relies on both features. Neither adds an async runtime, web view or render stack.
+
 **Web target.** `crates/runefin-web` is a `cdylib` with the wasm start function; the application
 itself lives in `crates/runefin/src/lib.rs` and `main.rs` is only the native entrypoint. The same
 `AppSpec`, `view`, `poll` and `on_key` run through Rune's web target (`webgl` fallback and

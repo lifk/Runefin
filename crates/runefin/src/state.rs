@@ -3793,12 +3793,17 @@ impl State {
         }
     }
 
+    /// Scroll the library viewport to `y` on the next frame, updating the recorded offset too.
+    pub(crate) fn scroll_library_to(&mut self, y: f32) {
+        if let Some(library) = &mut self.library {
+            library.set_scroll_y(y);
+        }
+        self.pending_scroll = Some(y);
+    }
+
     /// The back-to-top pill: the same scroll path as opening the library at the top.
     pub fn scroll_library_top(&mut self) {
-        if let Some(library) = &mut self.library {
-            library.set_scroll_y(0.0);
-        }
-        self.pending_scroll = Some(0.0);
+        self.scroll_library_to(0.0);
     }
 
     pub fn toggle_library_unaired(&mut self) {

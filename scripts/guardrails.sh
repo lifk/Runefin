@@ -22,13 +22,14 @@ esac
 fail=0
 exceptions=scripts/file-size-exceptions.txt
 
-# One Rune rev: the app and the AccessKit patch must name the same commit.
+# One Rune rev: the app, web target and every [patch.crates-io] Rune line must name the same commit.
 pin=$(grep -o 'rune = { git = "https://github.com/lifk/rune", rev = "[0-9a-f]*"' \
     crates/runefin/Cargo.toml | grep -o '[0-9a-f]\{40\}' | head -1 || true)
-patch=$(grep -o 'accesskit_atspi_common = { git = "https://github.com/lifk/rune", rev = "[0-9a-f]*"' \
-    Cargo.toml | grep -o '[0-9a-f]\{40\}' | head -1 || true)
-if [ -z "$pin" ] || [ "$pin" != "$patch" ]; then
-    echo "guardrails: rune pin ($pin) and accesskit_atspi_common patch ($patch) differ" >&2
+all=$(grep -hoE 'git = "https://github\.com/lifk/rune", rev = "[0-9a-f]{40}"' \
+    Cargo.toml crates/runefin/Cargo.toml crates/runefin-web/Cargo.toml \
+    | grep -oE '[0-9a-f]{40}' | sort -u)
+if [ -z "$pin" ] || [ "$all" != "$pin" ]; then
+    echo "guardrails: Rune git lines must name one rev; pin is $pin, found: $(printf '%s' "$all" | tr '\n' ' ')" >&2
     fail=1
 fi
 
