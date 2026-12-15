@@ -1,7 +1,8 @@
 # Runefin on Tizen TV — native target design
 
-Status: **proposed**. Phase 0 (a wgpu surface on the TV's EFL GLView) is the go/no-go.
-Nothing here changes the shipping web or desktop targets until that phase passes.
+Status: **Phase 0 probe built; Phase 1 host seam landed on the host; not yet run on the TV.**
+The target S90C reports `armv7l`, so the 32-bit `arm` probe and build come first. Nothing here
+changes the shipping web or desktop targets until the on-TV checks pass.
 
 Date: 2026-12-10
 Target: Samsung Tizen 9.0 TVs from 2021 on; first device `TQ77S93CATXXC` (S90C 77").
@@ -97,8 +98,11 @@ library is the real client.
 
 - Creates one full-screen ElmSharp `Window` with `Alpha = true` so the AVPlay plane can
   show through the video rect.
-- Creates the `GLView` (the spike's `elm_win_resize_object_add` path) and passes its pointer
-  to `runefin_tizen_start`. The library owns the `Evas_GL` context and all drawing.
+- Calls the C surface probe (`packaging/tizen-native/native/src/runefin_tizen.c`) with the
+  ElmSharp window handle to obtain its Wayland `wl_display`/`wl_surface`, then passes those
+  and `RunefinTizenConfig` to `runefin_tizen_start`. The library creates the wgpu GLES surface
+  from those raw handles and owns all drawing; the `GLView` path stays a fallback if Evas
+  overwrites the surface.
 - Drives a 60 Hz `EcoreAnimator` (or an `Ecore` timer calibrated to the display) calling
   `runefin_tizen_frame`; a frame that reports no damage skips presentation.
 - Forwards `KeyDown`/`KeyUp` (D-pad, Back, media, colour keys) and pointer events to the
@@ -110,55 +114,69 @@ library is the real client.
 
 ### 4.2 C ABI
 
-`crates/runefin-tizen` (a new `cdylib` crate) exports:
+`crates/runefin-tizen` exports the C ABI in `include/runefin_tizen.h`:
 
 ```c
 typedef struct {
-    int width;
-    int height;
-    float scale;        /* Evas scale, for 10-foot layout */
+    uint32_t width;      /* physical pixels */
+    uint32_t height;
+    float scale;         /* logical viewport = width/scale by height/scale */
+    int32_t big_screen;  /* non-zero for the 10-foot layout */
 } RunefinTizenConfig;
 
-int  runefin_tizen_start(void *glview, const RunefinTizenConfig *config);
+int  runefin_tizen_start(void *display, void *window, const RunefinTizenConfig *config);
 void runefin_tizen_frame(void);
 void runefin_tizen_resize(int width, int height);
-void runefin_tizen_key(int key, int pressed, int repeat);
-void runefin_tizen_pointer(int x, int y, int state);
+void runefin_tizen_key(int code, int pressed, int repeat);
+void runefin_tizen_pointer(int x, int y, int action);
 void runefin_tizen_video_rect(int x, int y, int width, int height, int visible);
 void runefin_tizen_pause(void);
 void runefin_tizen_resume(void);
 void runefin_tizen_stop(void);
+const char *runefin_tizen_last_error(void);
 ```
 
-`runefin_tizen_start` returns non-zero only when the GPU and the first surface are ready.
-All functions are main-thread only; the shell calls them from EFL callbacks. The Rust side
-keeps the app state behind a `RefCell`/`Mutex` on that thread and never blocks it: network
-work stays in `Latest` task workers on native threads.
+`display`/`window` are the Evas window's `wl_display`/`wl_surface` from the surface probe.
+Key codes use the stable `RUNEFIN_TIZEN_KEY_*` enum in the header (D-pad, OK, Back, media,
+Menu, Info, Exit, channel up/down); pointer actions are move/down/up. `runefin_tizen_start`
+returns zero when the GPU and first surface are ready, non-zero with a message through
+`runefin_tizen_last_error` otherwise. All functions are main-thread only; the shell calls
+them from EFL callbacks. The Rust side keeps the app state in a main-thread `RefCell` and
+never blocks it: network work stays in `Latest` task workers on native threads.
 
 ### 4.3 Rune embedded host
 
 Rune already has the right base: `crates/rune/src/platform/embed.rs` hosts a renderer in a
-window the host owns (Android `ANativeWindow`, Apple `CAMetalLayer`) and exposes
-`LayerHost::frame()` for a host-driven frame loop. The Tizen target adds a `target_os =
-"tizen"` arm:
+window the host owns, and its desktop raw-window-handle path accepts a matched Wayland
+display/window pair. The Tizen target uses that existing path rather than a new Rune
+`target_os` arm:
 
-- **Surface.** From the `ELM GLView`'s `Evas_GL`, obtain the EGL display/context/surface (or
-  the underlying `wl_surface`) and create a wgpu surface with
-  `create_surface_unsafe`/`RawHandle`. This is the Phase 0 unknown.
+- **Surface.** The C probe turns the ElmSharp window into `wl_display`/`wl_surface`;
+  `LayerHost::from_window_handle_app` creates the wgpu GLES surface from those handles.
 - **GPU.** wgpu GLES on the Mali-G51; no Vulkan assumption. The web build already proves
   Rune's renderer on WebGL2 on this GPU; a native GLES context should be at least as good.
-- **Frames.** `frame()` renders into the surface and returns whether anything changed plus
-  the next deadline. The shell's animator calls it; no winit event loop on Tizen.
-- **Input.** The shell maps Tizen key codes to `rune::KeyEvent`; the library feeds the app's
-  `on_key` (or `AppHandle`/`Tx`) exactly as the web and desktop entries do.
-- **Lifecycle.** Pause stops frames and releases the surface; resume recreates it. The app's
-  `poll` keeps its state; no work on the UI thread.
-- **Entry.** `crates/runefin-tizen` builds the same `AppSpec` (init/setup/poll/on_key/view)
-  with a Tizen `run` that uses the embedded host instead of `rune::App::run`/winit.
+- **Frames.** `LayerHost::frame()` renders into the surface and reports whether it drew,
+  whether animation continues, and the next wake deadline. The shell's animator calls it;
+  no winit event loop on Tizen.
+- **Input.** The shell maps remote keys to the stable `RUNEFIN_TIZEN_KEY_*` constants; the
+  library translates them to `rune::KeyEvent` and feeds the app's `on_key`/runtime exactly as
+  the web and desktop entries do. Pointer actions are translated the same way.
+- **Lifecycle.** Pause detaches the surface; resume reattaches it to the stored Wayland
+  handles. The app's `poll` keeps its state; no work on the UI thread.
+- **Entry.** `crates/runefin-tizen` is the cdylib owning the pointer/FFI seam and
+  `LayerHost`; `runefin::tizen::app(big_screen)` builds the same `AppSpec`
+  (init/setup/poll/on_key/view) for it.
+- **Target identity.** Tizen's Rust targets are standard Linux targets, not
+  `target_os = "tizen"`: the S90C reports `armv7l`, so the first target is
+  `armv7-unknown-linux-gnueabi`. Runefin therefore selects platforms with Cargo features:
+  `desktop` is the default native feature; `tizen` is the embedded build (no GStreamer, D-Bus,
+  gamepad, idle inhibitor or desktop window loop). Shared web-style platform stubs keep the
+  player, handoff, media, MPRIS, pad and audio-probe seams compiling until AVPlay and the
+  Tizen services replace them. `runefin` keeps `unsafe_code = "forbid"`; the unsafe FFI and
+  raw-handle code stays in `crates/runefin-tizen`.
 
-The app's screens, state and theme are shared unchanged. The platform selection is by
-`cfg(target_os = "tizen")` for the player, storage, downloads and services, as the web
-target already selects its modules.
+The app's screens, state and theme are shared unchanged. Storage/history/checkpoint/home-cache
+native paths use standard Rust filesystem code on Tizen for now.
 
 ### 4.4 Video and compositing
 
@@ -217,13 +235,15 @@ Manifest:
 Rust:
 
 ```sh
-cargo build --release --target aarch64-unknown-linux-gnu   # or armv7-...-gnueabihf
-# Tizen 6.0 rootstrap sysroot, cdylib, link EGL/GLES/AVPlay/EFL
+# S90C reports armv7l; aarch64 is the second architecture for newer TVs.
+cargo build --release --target armv7-unknown-linux-gnueabi \
+  -p runefin-tizen
+# Tizen 6.0 rootstrap sysroot/GCC; cdylib links only the runtime libs it uses
 ```
 
 Copy `librunefin_tizen.so` into the `.tpk`'s `lib/` (the Tizen loader finds it; the shell's
-`DllImport("runefin_tizen")` resolves it). Confirm the TV's architecture first; the RN
-tooling supports both armv7 and aarch64, so build the one the TV reports.
+`DllImport("runefin_tizen")` resolves it). `cargo test -p runefin-tizen` exercises the key
+map, argument validation and unstarted no-op contract on the host.
 
 Signing:
 
@@ -262,7 +282,7 @@ and this document is closed.
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
 | wgpu cannot use the `Evas_GL`/`wl_surface` context | Blocks the port | Phase 0; fall back to raw GLES/`glow` and a custom wgpu surface, or stop |
-| Rune's embedded host is Apple/Android-gated | Medium | Add a `tizen` arm to `embed.rs`; reuse `LayerHost`/`frame()` |
+| Rune's embedded host is Apple/Android-gated | Medium | Use the existing raw-Wayland `LayerHost` path behind the `tizen` feature; no new Rune arm needed |
 | AVPlay plane/hole compositing is wrong | Video invisible or covers the OSD | Follow RN's `VideoHoles`; test with a local video before the server |
 | Tizen 6.0 cross toolchain on this host | Build friction | Ubuntu container or the rootstrap packages; document the exact toolchain |
 | Rune rev bump churn | Process cost | One standalone bump per phase; the app pin stays on a tested commit |
@@ -289,9 +309,9 @@ and this document is closed.
 ## 9. Open decisions
 
 1. **Go/no-go:** is the TV a first-class target, and does Phase 0 pass?
-2. **Rune target vs app-only:** add the Tizen arm to the Rune fork (recommended; reuses the
-   embedded host) or write an app-local embed? The fork is cleaner and keeps the web/desktop
-   backends together.
+2. **Rune target vs app-only:** **resolved** — use Rune's existing raw-Wayland
+   `LayerHost::from_window_handle` path behind a Runefin `tizen` Cargo feature and the
+   `runefin-tizen` cdylib; no new Rune `target_os` arm is needed.
 3. **AVPlay vs HTML5:** AVPlay for the native target; the web app keeps the browser player.
 4. **Video plane:** AVPlay under the window with a hole (recommended) vs importing frames
    into wgpu (loses HDR and adds a copy).

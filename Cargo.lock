@@ -2556,6 +2556,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "runefin-tizen"
+version = "0.5.1"
+dependencies = [
+ "runefin",
+]
+
+[[package]]
 name = "runefin-web"
 version = "0.5.1"
 dependencies = [

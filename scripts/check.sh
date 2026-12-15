@@ -12,6 +12,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test -p jellyfin-api
 cargo test -p seerr-api
 cargo test -p runefin -- --test-threads=1
+cargo test -p runefin-tizen
 # The shipped artifact: a scene or fixture behind cfg(debug_assertions) compiles in tests and
 # fails here, and only here, before release.
 cargo build --release -p runefin

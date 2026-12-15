@@ -8,7 +8,27 @@ repository.workspace = true
 publish = false
 
 [features]
-default = []
+default = ["desktop"]
+# Native desktop: GStreamer playback, D-Bus, the gamepad, signals and the desktop services.
+# The Tizen embedded build uses `--no-default-features --features tizen` instead.
+desktop = [
+    "dep:gstreamer",
+    "dep:gstreamer-app",
+    "dep:gstreamer-base",
+    "dep:gstreamer-video",
+    "dep:gstreamer-allocators",
+    "dep:zbus",
+    "dep:tokio",
+    "dep:gilrs",
+    "dep:signal-hook",
+    "rune/tooling",
+    "rune/dbus",
+    "rune/accessibility",
+    "rune/x11",
+    "rune/wayland-csd-frame",
+]
+# Native Tizen embedded host: no GStreamer, D-Bus, gamepad or desktop window run loop.
+tizen = []
 # Web: JSPI task fibers. Off for a browser without WebAssembly.promising (Tizen 9's Chromium
 # M120): requests then take the blocking XHR path and task work runs in timer slices.
 jspi = ["rune/jspi"]
@@ -36,20 +56,20 @@ workspace = true
 # Native: playback (GStreamer), the desktop's D-Bus services, the gamepad, signals and the
 # native run loop. The browser build gets the same library without any of them.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-gstreamer = "0.25"
-gstreamer-app = "0.25"
-gstreamer-base = "0.25"
-gstreamer-video = { version = "0.25", features = ["v1_18"] }
-gstreamer-allocators = "0.25"
+gstreamer = { version = "0.25", optional = true }
+gstreamer-app = { version = "0.25", optional = true }
+gstreamer-base = { version = "0.25", optional = true }
+gstreamer-video = { version = "0.25", optional = true, features = ["v1_18"] }
+gstreamer-allocators = { version = "0.25", optional = true }
 # Pinned on purpose (see the workspace Cargo.toml). `dev` moves ~100 commits a day; a floating
 # dep means a red build nobody changed.
-zbus = { version = "6", default-features = false, features = ["tokio", "service"] }
-tokio = { version = "1", features = ["rt", "net", "time"] }
-gilrs = "0.11.2"
+zbus = { version = "6", optional = true, default-features = false, features = ["tokio", "service"] }
+tokio = { version = "1", optional = true, features = ["rt", "net", "time"] }
+gilrs = { version = "0.11.2", optional = true }
 # A Steam "Exit game" (and Ctrl+C in a terminal) sends SIGTERM/SIGINT, which would bypass every
 # save and playback-stop path. signal-hook turns both into the app's own quit; see design.md §7.
-signal-hook = "0.3"
-rune = { git = "https://github.com/lifk/rune", rev = "bc6b11f6e7106fb0857b7e366043afd015cb6d2d", default-features = false, features = ["embedded-fonts", "svg", "png", "media", "dbus", "accessibility", "x11", "wayland-csd-frame", "tooling"] }
+signal-hook = { version = "0.3", optional = true }
+rune = { git = "https://github.com/lifk/rune", rev = "bc6b11f6e7106fb0857b7e366043afd015cb6d2d", default-features = false, features = ["embedded-fonts", "svg", "png", "media"] }
 
 # Web: the same views through WebGL2/WebGPU; the browser owns networking, storage and video.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

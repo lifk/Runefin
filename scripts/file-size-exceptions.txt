@@ -2,7 +2,7 @@
 # Lower a ceiling when a file shrinks; scripts/guardrails.sh --update raises one.
 crates/jellyfin-api/src/client.rs 1824
 crates/runefin/src/demo.rs 2111
-crates/runefin/src/lib.rs 10303
+crates/runefin/src/lib.rs 10329
 crates/runefin/src/screens/detail.rs 2647
 crates/runefin/src/screens/in_app.rs 3501
 crates/runefin/src/screens/library.rs 1761
@@ -10,6 +10,6 @@ crates/runefin/src/screens.rs 3311
 crates/runefin/src/screens/seerr.rs 1599
 crates/runefin/src/screens/settings.rs 1955
 crates/runefin/src/state/in_app_state.rs 4049
-crates/runefin/src/state.rs 5601
+crates/runefin/src/state.rs 5604
 crates/runefin/src/state/seerr_state.rs 1723
 crates/runefin/src/tv_focus.rs 2179

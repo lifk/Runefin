@@ -60,6 +60,9 @@ jobs:
       - name: runefin (headless)
         run: cargo test -p runefin -- --test-threads=1
 
+      - name: runefin-tizen (host C ABI)
+        run: cargo test -p runefin-tizen
+
       - name: Release build
         run: cargo build --release --locked -p runefin
 

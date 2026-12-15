@@ -547,6 +547,8 @@ crates/jellyfin-api
   the blocking client that net.rs calls (already written and tested)
 crates/seerr-api
   blocking Seerr/Jellyseerr v1 client: catalogue, requests and download rows
+crates/runefin-tizen
+  Tizen native cdylib: C ABI around Rune's embedded LayerHost for the .NET shell
 ```
 
 **DMA-BUF extension.** The Rune fork vendors `wgpu-external-frame` 0.4 with two extra

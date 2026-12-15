@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/jellyfin-api", "crates/seerr-api", "crates/runefin", "crates/runefin-web"]
+members = ["crates/jellyfin-api", "crates/seerr-api", "crates/runefin", "crates/runefin-web", "crates/runefin-tizen"]
 
 [workspace.package]
 version = "0.5.1"

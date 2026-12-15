@@ -1,0 +1,344 @@
+//! Tizen native entrypoint. The .NET shell gets the Evas window's Wayland `wl_display` and
+//! `wl_surface` from the C surface probe, then drives this library through the C ABI in
+//! `include/runefin_tizen.h`. Rune's `LayerHost` owns the renderer and frame loop; the
+//! shell owns the window, the Ecore animator, AVPlay and the Tizen lifecycle.
+
+#![warn(unsafe_op_in_unsafe_fn)]
+
+use std::cell::RefCell;
+use std::ffi::{c_char, c_int, c_void};
+use std::ptr::NonNull;
+use std::sync::Arc;
+
+use runefin::tizen::{
+    Key, KeyEvent, LayerHost, Mods, State, Waker,
+    raw_window_handle::{
+        RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle,
+    },
+};
+
+/// Physical pixels and display scale of the Evas window. The logical viewport is
+/// `width / scale` by `height / scale`, and a non-zero `big_screen` selects the 10-foot layout.
+#[repr(C)]
+pub struct RunefinTizenConfig {
+    pub width: u32,
+    pub height: u32,
+    pub scale: f32,
+    pub big_screen: c_int,
+}
+
+struct Host {
+    host: LayerHost<State>,
+    display: NonNull<c_void>,
+    window: NonNull<c_void>,
+    size: (u32, u32),
+    scale: f32,
+}
+
+thread_local! {
+    static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
+    static LAST_ERROR: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+fn set_error(message: impl Into<String>) {
+    let text = message.into();
+    eprintln!("runefin-tizen: {text}");
+    LAST_ERROR.with(|slot| {
+        let mut bytes = slot.borrow_mut();
+        bytes.clear();
+        bytes.extend(text.bytes().filter(|byte| *byte != 0));
+        bytes.push(0);
+    });
+}
+
+fn clear_error() {
+    LAST_ERROR.with(|slot| slot.borrow_mut().clear());
+}
+
+fn viewport(size: (u32, u32), scale: f32) -> (f32, f32) {
+    (
+        size.0 as f32 / scale.max(1.0),
+        size.1 as f32 / scale.max(1.0),
+    )
+}
+
+fn with_host<R>(f: impl FnOnce(&mut Host) -> R) -> Option<R> {
+    HOST.with(|cell| {
+        let mut slot = cell.try_borrow_mut().ok()?;
+        slot.as_mut().map(f)
+    })
+}
+
+fn stop_current() {
+    let previous = HOST.with(|cell| cell.borrow_mut().take());
+    if let Some(mut previous) = previous {
+        previous.host.runtime_mut().state.shutdown();
+        previous.host.detach_surface();
+    }
+}
+
+/// Starts the embedded app on the Wayland surface behind the ElmSharp window. Returns 0 when
+/// the GPU and the first surface are ready, non-zero on failure; `runefin_tizen_last_error`
+/// then names the failure.
+///
+/// # Safety
+/// `display` and `window` must be live Wayland display/surface pointers on the calling (UI)
+/// thread and must outlive the host until `runefin_tizen_stop`. `config` must point to a valid
+/// config for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn runefin_tizen_start(
+    display: *mut c_void,
+    window: *mut c_void,
+    config: *const RunefinTizenConfig,
+) -> c_int {
+    clear_error();
+    if config.is_null() {
+        set_error("config pointer is null");
+        return -1;
+    }
+    // SAFETY: the caller passes a valid config pointer for this call.
+    let config = unsafe { &*config };
+    if config.width == 0 || config.height == 0 {
+        set_error("window size is zero");
+        return -2;
+    }
+    let Some(display) = NonNull::new(display) else {
+        set_error("wl_display pointer is null");
+        return -3;
+    };
+    let Some(window) = NonNull::new(window) else {
+        set_error("wl_surface pointer is null");
+        return -4;
+    };
+    let scale = if config.scale.is_finite() && config.scale > 0.0 {
+        config.scale
+    } else {
+        1.0
+    };
+    stop_current();
+    let raw_display = RawDisplayHandle::Wayland(WaylandDisplayHandle::new(display));
+    let raw_window = RawWindowHandle::Wayland(WaylandWindowHandle::new(window));
+    let viewport = viewport((config.width, config.height), scale);
+    let wake: Waker = Arc::new(|| {});
+    let app = runefin::tizen::app(config.big_screen != 0);
+    // SAFETY: the pointers come from the shell's live Evas window and outlive the host; this
+    // function runs on the UI thread as required by LayerHost.
+    let host = unsafe {
+        LayerHost::from_window_handle_app(raw_display, raw_window, app, viewport, scale, true, wake)
+    }
+    .map_err(|error| error.to_string());
+    match host {
+        Ok(host) => {
+            HOST.with(|cell| {
+                *cell.borrow_mut() = Some(Host {
+                    host,
+                    display,
+                    window,
+                    size: (config.width, config.height),
+                    scale,
+                });
+            });
+            0
+        }
+        Err(message) => {
+            set_error(format!("surface setup failed: {message}"));
+            -5
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn runefin_tizen_frame() {
+    with_host(|host| {
+        let _ = host.host.frame();
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn runefin_tizen_resize(width: c_int, height: c_int) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let size = (width as u32, height as u32);
+    with_host(|host| {
+        host.size = size;
+        host.host.resize(viewport(size, host.scale), host.scale);
+    });
+}
+
+/// Feeds a key event. `code` is one of the `RUNEFIN_TIZEN_KEY_*` constants, `pressed` and
+/// `repeat` are zero/non-zero flags; the shell sends the matching release on key up.
+#[unsafe(no_mangle)]
+pub extern "C" fn runefin_tizen_key(code: c_int, pressed: c_int, repeat: c_int) {
+    let Some(key) = key_for_code(code) else {
+        return;
+    };
+    let event = KeyEvent {
+        key,
+        mods: Mods::default(),
+    };
+    with_host(|host| {
+        let runtime = host.host.runtime_mut();
+        if pressed != 0 {
+            if repeat != 0 {
+                runtime.repeat_key(event);
+            } else {
+                runtime.key(event);
+            }
+        } else {
+            let _ = runtime.key_up(event);
+        }
+    });
+}
+
+/// Pointer input in physical pixels. `action` is 0 move, 1 down, 2 up (see the header).
+#[unsafe(no_mangle)]
+pub extern "C" fn runefin_tizen_pointer(x: c_int, y: c_int, action: c_int) {
+    with_host(|host| {
+        let scale = host.scale.max(1.0);
+        let x = x as f32 / scale;
+        let y = y as f32 / scale;
+        let runtime = host.host.runtime_mut();
+        match action {
+            0 => runtime.pointer_move(x, y),
+            1 => runtime.pointer_down(x, y),
+            2 => runtime.pointer_up(x, y),
+            _ => {}
+        }
+    });
+}
+
+/// Phase 2 placeholder: the AVPlay video rect/hole contract is wired when playback lands.
+#[unsafe(no_mangle)]
+pub extern "C" fn runefin_tizen_video_rect(
+    _x: c_int,
+    _y: c_int,
+    _width: c_int,
+    _height: c_int,
+    _visible: c_int,
+) {
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn runefin_tizen_pause() {
+    with_host(|host| host.host.detach_surface());
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn runefin_tizen_resume() {
+    let result = with_host(|host| {
+        if host.host.has_surface() {
+            return Ok(());
+        }
+        let raw_display = RawDisplayHandle::Wayland(WaylandDisplayHandle::new(host.display));
+        let raw_window = RawWindowHandle::Wayland(WaylandWindowHandle::new(host.window));
+        // SAFETY: the display/window pointers remain live for the lifetime of the host, and
+        // resume is called from the UI thread.
+        unsafe {
+            host.host.attach_window_handle(
+                raw_display,
+                raw_window,
+                viewport(host.size, host.scale),
+                host.scale,
+            )
+        }
+    });
+    if let Some(Err(message)) = result {
+        set_error(format!("resume failed: {message}"));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn runefin_tizen_stop() {
+    stop_current();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn runefin_tizen_last_error() -> *const c_char {
+    LAST_ERROR.with(|slot| {
+        let bytes = slot.borrow();
+        if bytes.is_empty() {
+            std::ptr::null()
+        } else {
+            bytes.as_ptr().cast()
+        }
+    })
+}
+
+fn key_for_code(code: c_int) -> Option<Key> {
+    Some(match code {
+        1 => Key::Up,
+        2 => Key::Down,
+        3 => Key::Left,
+        4 => Key::Right,
+        5 => Key::Enter,
+        6 => Key::Escape,
+        7 => Key::Text(" ".to_string()),
+        8 => Key::Left,
+        9 => Key::Right,
+        10 => Key::ContextMenu,
+        11 => Key::Text("i".to_string()),
+        12 => Key::Escape,
+        13 => Key::PageUp,
+        14 => Key::PageDown,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tv_remote_codes_map_to_rune_keys() {
+        assert_eq!(key_for_code(1), Some(Key::Up));
+        assert_eq!(key_for_code(5), Some(Key::Enter));
+        assert_eq!(key_for_code(6), Some(Key::Escape));
+        assert_eq!(key_for_code(7), Some(Key::Text(" ".to_string())));
+        assert_eq!(key_for_code(13), Some(Key::PageUp));
+        assert_eq!(key_for_code(99), None);
+    }
+
+    #[test]
+    fn start_rejects_null_arguments_with_an_error() {
+        // SAFETY: null pointers are rejected before any native surface is touched.
+        let code = unsafe {
+            runefin_tizen_start(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null())
+        };
+        assert_ne!(code, 0);
+        let error = runefin_tizen_last_error();
+        assert!(!error.is_null());
+        // SAFETY: last_error returns a NUL-terminated pointer or null (checked above).
+        let message = unsafe { std::ffi::CStr::from_ptr(error) }
+            .to_string_lossy()
+            .into_owned();
+        assert!(message.contains("config"), "{message}");
+
+        let config = RunefinTizenConfig {
+            width: 1920,
+            height: 1080,
+            scale: 1.5,
+            big_screen: 1,
+        };
+        // SAFETY: the config is valid; null surface pointers fail before LayerHost starts.
+        let code = unsafe {
+            runefin_tizen_start(
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &config as *const _,
+            )
+        };
+        assert_ne!(code, 0);
+    }
+
+    #[test]
+    fn calls_before_start_are_noops() {
+        runefin_tizen_frame();
+        runefin_tizen_resize(1920, 1080);
+        runefin_tizen_key(5, 1, 0);
+        runefin_tizen_pointer(100, 100, 0);
+        runefin_tizen_pause();
+        runefin_tizen_resume();
+        runefin_tizen_stop();
+    }
+}

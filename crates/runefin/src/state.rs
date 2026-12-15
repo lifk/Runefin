@@ -55,9 +55,12 @@ fn decoded_image_bytes(image: &Image) -> usize {
 mod card_menu_state;
 mod detail_state;
 mod downloads_state;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
 mod idle;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(
+    target_arch = "wasm32",
+    all(feature = "tizen", not(feature = "desktop"))
+))]
 #[path = "state/idle_web.rs"]
 mod idle;
 mod image_state;

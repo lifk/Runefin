@@ -8,9 +8,18 @@
 //! Snap:  cargo run -p runefin -- --snap connect.png --scene error
 //! Live:  cargo run -p runefin -- --snap home.png --live --at 20 --wait 3
 
-#[cfg(not(target_arch = "wasm32"))]
+#![cfg_attr(feature = "tizen", allow(clippy::new_without_default))]
+#![cfg_attr(
+    all(feature = "tizen", not(feature = "desktop")),
+    allow(dead_code, unused_imports, clippy::default_constructed_unit_structs)
+)]
+
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
 mod audio_probe;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(
+    target_arch = "wasm32",
+    all(feature = "tizen", not(feature = "desktop"))
+))]
 #[path = "audio_probe_web.rs"]
 mod audio_probe;
 mod bench;
@@ -20,15 +29,18 @@ mod deep_link;
 mod demo;
 mod detail;
 mod discovery;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
 mod dmabuf_sink;
 mod downloads;
 #[cfg(target_arch = "wasm32")]
 mod downloads_web;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
 mod handoff;
 #[cfg(target_arch = "wasm32")]
 #[path = "handoff_web.rs"]
+mod handoff;
+#[cfg(all(feature = "tizen", not(feature = "desktop")))]
+#[path = "handoff_tizen.rs"]
 mod handoff;
 mod history;
 mod home;
@@ -39,29 +51,41 @@ mod imdb;
 mod intro_detect;
 mod library;
 mod loudness;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
 mod media;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(
+    target_arch = "wasm32",
+    all(feature = "tizen", not(feature = "desktop"))
+))]
 #[path = "media_web.rs"]
 mod media;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
 mod mpris;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(
+    target_arch = "wasm32",
+    all(feature = "tizen", not(feature = "desktop"))
+))]
 #[path = "mpris_web.rs"]
 mod mpris;
 mod net;
 mod overlay;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
 mod pad;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(
+    target_arch = "wasm32",
+    all(feature = "tizen", not(feature = "desktop"))
+))]
 #[path = "pad_web.rs"]
 mod pad;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
 mod playback_trace;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
 mod player;
 #[cfg(target_arch = "wasm32")]
 #[path = "player_web.rs"]
+mod player;
+#[cfg(all(feature = "tizen", not(feature = "desktop")))]
+#[path = "player_tizen.rs"]
 mod player;
 mod ratings;
 mod screens;
@@ -71,6 +95,8 @@ mod state;
 mod subtitle_sync;
 mod subtitles;
 mod theme;
+#[cfg(feature = "tizen")]
+pub mod tizen;
 mod trailer;
 mod tv_focus;
 mod tv_input;
@@ -492,10 +518,10 @@ fn poll(s: &mut State, _clock: f64, tx: &mut Tx) -> bool {
 
 /// With `RUNEFIN_TRACE_PLAYBACK=1`, name a UI frame that took long enough to be felt. At most
 /// one line a second, so a pathological screen does not flood the terminal.
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(feature = "desktop"))]
 fn trace_slow_poll(_took: std::time::Duration) {}
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "desktop")]
 fn trace_slow_poll(took: std::time::Duration) {
     use std::sync::atomic::{AtomicU64, Ordering};
     static LAST: AtomicU64 = AtomicU64::new(0);
@@ -1581,7 +1607,7 @@ fn sync_web_history(route: &crate::state::Route) {
 }
 
 /// The native application: the window, the host services and the run loop.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
 pub fn run_native() {
     crate::bench::start();
     // A stable Wayland app id is what the launcher, the window icon and the media widget group
