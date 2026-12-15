@@ -1,8 +1,10 @@
 # Rune upstream and community review — 2026-12-15
 
 The Rune pin moves from `f9aa9b0a4` (the 2026-12-07 web/parley head Runefin carried) to
-`bc6b11f6e`: the merge of `upstream/dev` `b6160a39e` (2,241 commits, 1,384 new changelog
-fragments) into the Runefin fork, plus one follow-up that drops a stale text test. The merge
+`9dc03a67e`: the merge of `upstream/dev` `b6160a39e` (2,241 commits, 1,384 new changelog
+fragments) into the Runefin fork, plus follow-ups dropping a stale text test (`bc6b11f6e`) and
+widening rune-media's dmabuf metadata for 32-bit Linux (`9dc03a67e`, found by the Tizen armv7
+cross-check). The merge
 took 44 conflicted paths across the native-surface rewrite, the renderer move into
 `rune-render`, the first-party text stack, and the window-host refactor. This pass also reads
 the community's week for interaction, web and performance patterns, and checks the shipping
@@ -227,12 +229,12 @@ automation, the no-tests policy, and the community's OS memory allocator choices
 
 ## 5. Verification
 
-- Fork: merge `3e48740a7` + follow-up `bc6b11f6e` on `clean/2026-12-15`; both pushed to
-  `origin/runefin/player`. `cargo check -p rune --lib` and `cargo check -p rune --all-targets`
+- Fork: merge `3e48740a7` + follow-ups `bc6b11f6e` and `9dc03a67e` on `clean/2026-12-15`;
+  pushed to `origin/runefin/player`. `cargo check -p rune --lib` and `cargo check -p rune --all-targets`
   pass on Linux; focused tests passed: `rune-render` HDR WGSL-variant tests, `rune-media`
   `native_surface::hdr` tests (7/7), and the precompiled SPIR-V generator round-trip reported
   59 shaders / 64 entries all `spirv-val` clean.
-- Runefin at the pin: `bc6b11f6e7106fb0857b7e366043afd015cb6d2d` in the native and web
+- Runefin at the pin: `9dc03a67ebb8b573bc2c648be92ca26066ecf58f` in the native and web
   `rune` dependencies plus all five root patch entries; `media`, `png` and `tooling` enabled on
   native; `web-browser` enabled for the wasm targets; three `on_press_tx` callsites migrated to
   `on_press`.
