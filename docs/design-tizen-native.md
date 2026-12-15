@@ -297,7 +297,8 @@ and this document is closed.
    into wgpu (loses HDR and adds a copy).
 5. **UI resolution:** 1920×1080 first; use the TV's 4K UI plane only if the layout and text
    scale justify it.
-6. **Architectures:** aarch64 first; armv7 only if a supported TV needs it.
+6. **Architectures:** armv7 (`arm`) first; the target S90C reports `armv7l`. aarch64 remains the
+   second build for newer TVs.
 7. **Older TVs:** web only, or no package.
 8. **Store:** the package id/version flow and the release signing owner.
 

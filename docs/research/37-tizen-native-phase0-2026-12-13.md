@@ -2,7 +2,10 @@
 
 Date: 2026-12-13
 Status: **toolchain and probes build; not yet run on the TV** (the TV was offline at the end of
-this session). This is the Phase 0 work from `docs/design-tizen-native.md`.
+this session). Follow-up 2026-12-15: the TV is the 2023 `TQ77S93CATXXC` at 3840×2160, and its
+shell reports `Linux localhost 5.4.77 … armv7l GNU/Linux`, so the first install target is the
+32-bit `arm` probe (`org.runefin.probe-arm.tpk`), not `aarch64`. This is the Phase 0 work from
+`docs/design-tizen-native.md`.
 
 ## Toolchain
 
@@ -113,14 +116,16 @@ pair). That also tells us which ABI the TV's Tizen 9 stack has.
 - The .NET ElmSharp host calls the C probe, then wgpu with the two pointers, and shows a label
   only on failure; on success the wgpu clear colour is the result.
 - `dotnet build -c Release` makes the `.tpk`; the two `.so`s are added to its `lib/` before
-  signing. Two variants were built, arm and aarch64, because the TV was offline and its
-  `cpu_arch` could not be read. `rn-tizen install <tpk> --author ... --distributor ...
-  --device <tv>:26201 --launch` signs and installs.
+  signing. Both variants were built while the TV was offline; the 2026-12-15 check confirms
+  the TV is 32-bit arm (`armv7l`), so `org.runefin.probe-arm.tpk` is the Phase 0 artifact.
+  `rn-tizen install <tpk> --author ... --distributor ... --device <tv>:26201 --launch` signs
+  and installs.
 
 ## Next
 
-1. Power the TV; read `cpu_arch` from the `capability:` sdb service (the RN CLI's
-   `readCapabilities`), and install the matching probe tpk.
+1. Power the TV and install `out/org.runefin.probe-arm.tpk` (the TV reports `armv7l`). A direct
+   `capability:` handshake from this host closed before the banner; use the Apps2Samsung/RN CLI
+   route or its tunnel when re-reading `cpu_arch` before an install.
 2. Blue screen = wgpu acquired the Evas window's `wl_surface`; black or a label = read the
    error. If the Evas canvas overwrites the wgpu buffer, try the ELM GLView surface, a
    `wl_subsurface`, or an alpha window with a transparent Evas canvas.
