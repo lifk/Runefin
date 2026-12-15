@@ -122,3 +122,7 @@ DUID.
   `Environment.SetEnvironmentVariable` does not reach native `getenv`.
 - The shell's error `Label` must set `SlideMode = LabelSlideMode.None` and a wrap type; the
   default slides long text and only shows a fragment at a time.
+- Drive `runefin_tizen_frame` from a zero-interval `EcoreMainloop.AddTimer`, not
+  `EcoreAnimator`: a frame takes ~20 ms in GLES present, so the animator's 1/60 s tick stays
+  overdue and keeps Ecore from polling Evas input events (keys arrive ~20 s late). Call
+  `window.PullUp()` and `window.Active()` on show/resume for keyboard focus.

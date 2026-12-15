@@ -168,8 +168,12 @@ display/window pair. The Tizen target uses that existing path rather than a new 
   native `std::env::set_var` (a .NET `Environment.SetEnvironmentVariable` does not update the
   native environment); the `tizen` Cargo feature links `rune/gles`.
 - **Frames.** `LayerHost::frame()` renders into the surface and reports whether it drew,
-  whether animation continues, and the next wake deadline. The shell's animator calls it;
-  no winit event loop on Tizen.
+  whether animation continues, and the next wake deadline. A frame blocks in GLES present
+  for ~20 ms on the S90C, so the shell drives it with a zero-interval
+  `EcoreMainloop.AddTimer` rather than `EcoreAnimator`: an animator's 1/60 s tick stays
+  overdue when every frame takes longer, which starved Ecore's fd poll and delayed Evas key
+  events by ~20 s. `window.PullUp()` and `window.Active()` are called on show and resume so
+  the window owns keyboard focus.
 - **Input.** The shell maps remote keys to the stable `RUNEFIN_TIZEN_KEY_*` constants; the
   library translates them to `rune::KeyEvent` and feeds the app's `on_key`/runtime exactly as
   the web and desktop entries do. Pointer actions are translated the same way.

@@ -158,9 +158,15 @@ What blocked the first shell builds, in order:
    makes `wgpu-hal` use `eglGetDisplay(wl_display)` on Wayland when the platform extension is
    unavailable.
 
-On the TV the shell now reports `surface=0`, `runefin_tizen_start=0` and `running`, stays
-alive in the foreground (pid in `ps`, CPU active in `top`), and drives `frame()` from the
-`EcoreAnimator`. Still to check: the visible Runefin screen, D-pad/Back input, frame pacing
+On the TV the shell reports `surface=0`, `runefin_tizen_start=0` and `running`, stays alive
+in the foreground, and renders the Runefin login screen. Input first appeared broken or
+delayed by ~20 s: logging key callbacks and frame durations showed each frame blocks in GLES
+present for ~20 ms while `EcoreAnimator` wanted a tick every 1/60 s; the always-overdue
+animator kept Ecore from polling Evas's input fd, so key events only drained after a long
+pause. Switching the frame driver to a zero-interval `EcoreMainloop.AddTimer` restored
+input delivery to the main loop (measured ~0.1 s end-to-end through Vetro's key injection).
+`window.PullUp()`/`window.Active()` keep keyboard focus on show/resume. Still to check:
+D-pad/Back input through the real remote, in-app keyboard typing, frame pacing
 (`RUNE_FRAME_LOG` / frame timing) and AVPlay. The old probe (`blue`) and spike packages remain
 installed on the TV from earlier tests.
 

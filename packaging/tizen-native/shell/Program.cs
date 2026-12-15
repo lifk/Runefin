@@ -67,6 +67,8 @@ internal sealed class ShellApp : CoreUIApplication
         window.Resized += (_, _) => Resize();
         window.CloseRequested += (_, _) => Shutdown();
         window.Show();
+        window.PullUp();
+        window.Active();
         ReadSize();
 
         var config = new RunefinTizenConfig
@@ -91,7 +93,10 @@ internal sealed class ShellApp : CoreUIApplication
                 return;
             }
             running = true;
-            animator = EcoreAnimator.AddAnimator(OnAnimatorTick);
+            // A frame blocks in GLES present for ~20 ms. EcoreAnimator's 1/60 s tick is then
+            // always overdue, so Ecore's main loop never polls Evas input (keys arrived ~20 s
+            // late). A zero-interval Ecore timer yields to the main loop's fd poll each pass.
+            animator = EcoreMainloop.AddTimer(0.0, OnAnimatorTick);
         }
         catch (Exception error)
         {
@@ -112,6 +117,8 @@ internal sealed class ShellApp : CoreUIApplication
     protected override void OnResume()
     {
         base.OnResume();
+        window?.PullUp();
+        window?.Active();
         if (running)
         {
             RunefinNative.runefin_tizen_resume();
@@ -183,7 +190,7 @@ internal sealed class ShellApp : CoreUIApplication
     {
         if (animator != IntPtr.Zero)
         {
-            EcoreAnimator.RemoveAnimator(animator);
+            EcoreMainloop.RemoveTimer(animator);
             animator = IntPtr.Zero;
         }
         if (running)
