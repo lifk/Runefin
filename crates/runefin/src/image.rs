@@ -239,6 +239,26 @@ mod tests {
     }
 
     #[test]
+    fn rune_decodes_a_fetched_jpeg() {
+        use ::image::ImageEncoder;
+        let mut rgb = vec![0u8; 16 * 16 * 3];
+        for (i, byte) in rgb.iter_mut().enumerate() {
+            *byte = if (i / 3) % 2 == 0 { 200 } else { 40 };
+        }
+        let mut bytes = Vec::new();
+        ::image::codecs::jpeg::JpegEncoder::new(&mut bytes)
+            .write_image(&rgb, 16, 16, ::image::ExtendedColorType::Rgb8)
+            .expect("encode jpeg");
+        let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
+        let image = cache.load(bytes);
+        assert_eq!(
+            image.wait(),
+            Ok([16, 16]),
+            "Jellyfin serves posters as JPEG; Rune must have its jpeg feature enabled"
+        );
+    }
+
+    #[test]
     fn an_html_error_or_truncated_jpeg_is_not_an_image() {
         assert!(!valid_image(b"<html><body>Bad gateway</body></html>", true));
         let image = ::image::RgbaImage::from_pixel(12, 18, ::image::Rgba([1, 2, 3, 255]));

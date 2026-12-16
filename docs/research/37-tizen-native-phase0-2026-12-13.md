@@ -225,6 +225,19 @@ Prepared for the next TV round:
   hero/section layers (shadows, poster rows, or offscreen sections) before deciding whether a
   lightweight renderer path is justified.
 
+### Pixelated artwork: missing Rune JPEG feature
+
+The "every image is super pixelated" symptom had a separate, deterministic cause:
+`crates/runefin/Cargo.toml` built Rune with `default-features = false` and only
+`embedded-fonts`, `svg`, `png`, `media` — no `jpeg`. Jellyfin posters/backdrops are JPEG, so
+Rune's `ImageCache::load` resolved them as `JPEG images need rune's jpeg feature`, while
+Runefin's own 27×17 placeholder wash (decoded with the `image` crate) still existed and was
+drawn. Every card/backdrop was therefore the tiny blurred placeholder stretched over the box.
+`cargo tree -p runefin-tizen -e features -i rune-image` showed only `png` and `svg`.
+Enabling `rune/jpeg` adds `zune-jpeg` to Rune's native dependency graph (already in the lock
+via the app's `image` crate), and `image::tests::rune_decodes_a_fetched_jpeg` guards the
+feature so a future dependency trim cannot silently regress it.
+
 ## Next
 
 1. Visually confirm the Runefin connect screen on the S90C, then exercise Home, detail, library,

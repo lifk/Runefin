@@ -129,6 +129,9 @@ DUID.
   reschedules an `EcoreMainloop.AddTimer`; an idle screen does not present frames, while
   input/resize schedule an immediate tick. Call `window.PullUp()` and `window.Active()` on
   show/resume for keyboard focus.
+- Keep Rune's `jpeg` feature enabled in `crates/runefin/Cargo.toml`: without it Jellyfin's
+  JPEG posters fail to decode and the cards show only the 27×17 placeholder, which looks
+  extremely pixelated. `image::tests::rune_decodes_a_fetched_jpeg` guards this.
 - Backdrop blur and blurred text-shadow layers are very expensive on the S90C GLES stack
   (~80–90 ms for the detail Back pill's `backdrop_blur`, ~24 ms for readable-text blur during
   animations). The Tizen host enables Rune's Reduce Transparency mode, and the `tizen` theme
