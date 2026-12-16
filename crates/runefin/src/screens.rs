@@ -36,17 +36,15 @@ pub(super) const CARD_GAP: f32 = theme::CARD_GAP;
 pub(super) const RESUME_W: f32 = 174.0;
 pub(super) const RESUME_H: f32 = 98.0;
 pub(super) fn hero_style() -> TextStyle {
-    // A page title, not a poster line: 40/650 with the tracking large type needs, and a line
-    // height the subtitle can sit under without a gap.
+    // Page title: 40/650 with tight tracking and line height for the subtitle beneath it.
     TextStyle::new(46.0, 730.0).tracking(-1.3).lh(46.0)
 }
 pub(super) fn subtitle_style() -> TextStyle {
     type_::body()
 }
 
-/// One authored page transition. The key changes with the route, so Rune fades the old page
-/// out and the new one in as a group; `instant_changes` keeps every child from fading on its
-/// own, and a matched poster/portrait escapes it with `animated_changes`.
+/// One authored page transition keyed by route; `instant_changes` keeps each child from
+/// fading on its own, while a matched poster/portrait escapes with `animated_changes`.
 fn route_key(s: &State) -> String {
     match &s.route {
         Route::Home => s
@@ -93,6 +91,10 @@ pub(super) fn page_transition(s: &State, base: El) -> El {
 }
 
 pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
+    #[cfg(feature = "tizen")]
+    if s.in_app.is_none() || s.in_app_minimized {
+        crate::tizen::set_video_rect(None);
+    }
     let base = if !s.is_signed_in() {
         connect(s)
     } else if s.in_app.is_some() && !s.in_app_minimized {
@@ -1082,8 +1084,7 @@ fn rail_expanded(s: &State) -> bool {
 }
 
 fn rail_visible(s: &State) -> bool {
-    // Detail and Seerr detail are full-bleed pages with their own Back; the rail would cover
-    // the poster and contradict the captures.
+    // Detail pages are full-bleed with their own Back; the rail would cover their poster.
     if matches!(s.route, Route::Detail { .. } | Route::SeerrDetail { .. }) {
         return false;
     }
@@ -1383,9 +1384,8 @@ fn content(s: &State, t: &tok::Theme) -> El {
         .min_h(0.0)
         .h_full()
         .fill(t.bg);
-    // With the billboard up, its own gradient already ends in the page colour. The ambient
-    // backdrop under the rest of the page put a dim image below that solid edge, which read as
-    // a seam across the top item.
+    // With the billboard up its own gradient ends in the page colour; an ambient backdrop
+    // beneath would put a dim image under that solid edge and read as a seam.
     if !s.home_hero {
         page = page.child(ambient(s, t));
     }

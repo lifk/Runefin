@@ -61,6 +61,9 @@ internal sealed class ShellApp : CoreUIApplication
     {
         base.OnCreate();
         window = new Window("Runefin");
+        // The in-app player leaves the video rect transparent so the AVPlay plane below shows
+        // through; the rest of the app paints opaque backgrounds over it.
+        window.Alpha = true;
         window.BackgroundColor = Color.Black;
         window.KeyDown += OnKeyDown;
         window.KeyUp += OnKeyUp;
@@ -92,6 +95,7 @@ internal sealed class ShellApp : CoreUIApplication
                 ShowError("start: " + RunefinNative.Error());
                 return;
             }
+            RunefinNative.runefin_tizen_set_player_window(window.Handle);
             running = true;
             // Rune's frame tick returns the delay until the next frame: 0 while animating, a
             // timer deadline, or an idle poll to notice worker wakes. Reschedule an Ecore timer
@@ -301,6 +305,9 @@ internal static class RunefinNative
 
     [DllImport("librunefin_tizen.so")]
     internal static extern void runefin_tizen_pointer(int x, int y, int action);
+
+    [DllImport("librunefin_tizen.so")]
+    internal static extern void runefin_tizen_set_player_window(IntPtr window);
 
     [DllImport("librunefin_tizen.so")]
     internal static extern void runefin_tizen_video_rect(int x, int y, int width, int height, int visible);

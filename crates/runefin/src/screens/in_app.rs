@@ -80,11 +80,9 @@ pub(super) fn in_app_screen(s: &State) -> El {
     } else {
         (window_w, _window_h)
     };
-    let mut video = el()
+    let video = el()
         .key("in-app-video")
         .label("Video")
-        .native_surface(session.player.surface(), fit)
-        // A player hides the pointer with its chrome; any move brings both back.
         .cursor(if s.osd_visible {
             rune::Cursor::Default
         } else {
@@ -92,6 +90,14 @@ pub(super) fn in_app_screen(s: &State) -> El {
         })
         .on_pointer_move(|s: &mut State, _| s.show_in_app_osd())
         .on_press(|s: &mut State| s.toggle_in_app_pause());
+    // Tizen AVPlay draws behind the reported rect; other targets draw inside the element.
+    #[cfg(feature = "tizen")]
+    let _ = fit;
+    #[cfg(feature = "tizen")]
+    let video = video.on_drawn_layout_tx(crate::tizen::report_video_rect);
+    #[cfg(not(feature = "tizen"))]
+    let video = video.native_surface(session.player.surface(), fit);
+    let mut video = video;
     video = if end_card {
         video
             .absolute(window_w - video_w - 28.0, 136.0)
@@ -104,17 +110,16 @@ pub(super) fn in_app_screen(s: &State) -> El {
     } else {
         video.absolute(0.0, 0.0).w_full().h_full()
     };
-    let mut page = el()
-        .key("in-app-player")
-        .w_full()
-        .h_full()
-        .fill(Color::BLACK)
+    let mut page = el().key("in-app-player").w_full().h_full();
+    if !cfg!(feature = "tizen") {
+        page = page.fill(Color::BLACK);
+    }
+    let mut page = page
         .on_pointer_move(|s: &mut State, _| s.show_in_app_osd())
         .children(end_card.then(|| next_up_backdrop(s)).flatten())
         .child(video);
     if !s.osd_visible {
-        // Subtitles stay on screen when the chrome hides: they belong to the film, not the OSD.
-        // So does a stall indicator, which is the only thing telling the viewer why nothing moves.
+        // Subtitles and the stall indicator belong to the film, not the OSD; keep both.
         return page
             .children(subtitle_overlay(s))
             .children(buffering_overlay(session))
@@ -160,8 +165,7 @@ pub(super) fn in_app_screen(s: &State) -> El {
         .children(resume_conflict_card(s))
 }
 
-/// The server and this device disagree about the resume point. The film already plays from
-/// the server's position; this card is the one-second offer to use the newer local one.
+/// Server/device disagree on the resume point; offer the newer local position for one second.
 fn resume_conflict_card(s: &State) -> Option<El> {
     let (local, server) = s.resume_conflict?;
     let t = theme::colors();
@@ -622,9 +626,8 @@ fn subtitle_overlay(s: &State) -> Option<El> {
         let (left, top, width, height) = video_content_rect(s);
         let sx = width / canvas_w.max(1) as f32;
         let sy = height / canvas_h.max(1) as f32;
-        // PGS authors put dialogue near the bottom edge, exactly where our transport lives.
-        // Lift bottom-half cues while the OSD is up, as the text overlay already does; signs in
-        // the top half stay anchored to the picture.
+        // PGS dialogue sits near the bottom edge where the transport lives; lift bottom-half
+        // cues while the OSD is up, leaving top-half signs anchored to the picture.
         let lift = if next_up_visible(s) {
             220.0
         } else if s.osd_visible {
@@ -776,8 +779,7 @@ fn cue_box(s: &State, cue: &crate::subtitles::Cue, size: f32, window_h: f32, key
     let color_authored = ass || cue.color_explicit;
     let family = match s.subtitle_font {
         crate::config::SubtitleFont::Sans => rune::Family::Sans,
-        // A CSS-style list, tried in order before the sans slot: a minimal install may carry any
-        // one of these, and fontconfig resolves the generic name on the way out.
+        // CSS-style list, tried before the sans slot; fontconfig resolves the generic name.
         crate::config::SubtitleFont::Serif => {
             rune::Family::Named("DejaVu Serif, Liberation Serif, Noto Serif, FreeSerif, serif")
         }
@@ -852,8 +854,7 @@ fn cue_box(s: &State, cue: &crate::subtitles::Cue, size: f32, window_h: f32, key
             );
         }
         if outline > 0.0 {
-            // A ring of copies, not four corners: at 3 pt the gaps between eight directions
-            // show as stripes through a thick ASS outline. A second inner ring fills them.
+            // A ring of copies, not four corners: at 3 pt gaps show through a thick outline.
             let steps = 16;
             for step in 0..steps {
                 let angle = step as f32 * std::f32::consts::TAU / steps as f32;
@@ -1200,8 +1201,7 @@ fn audio_panel(s: &State, t: &tok::Theme) -> El {
         .child(theme::elevation::frosted(panel, t))
 }
 
-/// An accessibility tag the track title earns: audio description or SDH. The server names
-/// these in the display title; we never infer them from the language.
+/// An accessibility tag the track title earns (audio description or SDH), from the server.
 fn accessibility_tag(title: &str, kind: &str) -> String {
     let lower = title.to_ascii_lowercase();
     let tag = match kind {

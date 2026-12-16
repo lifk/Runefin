@@ -131,6 +131,7 @@ int  runefin_tizen_frame(void);
 void runefin_tizen_resize(int width, int height, float scale);
 void runefin_tizen_key(int code, int pressed, int repeat);
 void runefin_tizen_pointer(int x, int y, int action);
+void runefin_tizen_set_player_window(void *window);
 void runefin_tizen_video_rect(int x, int y, int width, int height, int visible);
 void runefin_tizen_pause(void);
 void runefin_tizen_resume(void);
@@ -215,13 +216,21 @@ native paths use standard Rust filesystem code on Tizen for now.
 AVPlay is the reason the port is worth doing: it decodes 4K HEVC/HDR on the TV's hardware
 and starts in under a second, with no server transcode.
 
-- `player_tizen` implements the existing `Player` API over the native AVPlay C API
-  (`player_avplay.h`): open, prepare, play/pause, seek, rate, volume, duration, position,
-  buffering, errors, audio/subtitle track selection, and the stop path.
-- The video is a TV plane **below** the app window. The shell makes the window alpha; the
-  library reports the video rect, and the shell sets the AVPlay display rect and keeps the
-  rest of the window's background opaque. The reference is react-native-tizen's
-  `VideoHoles`/`VideoWindow` code.
+- `player_tizen` implements the existing `Player` API through a safe `TizenPlayer` trait;
+  `crates/runefin-tizen/src/player.rs` supplies the AVPlay backend. It loads
+  `libcapi-media-player` at run time with `dlopen` (so a missing library reports a player
+  error instead of preventing the UI from loading), creates and prepares the player on the UI
+  thread, wires completed/error/buffering callbacks, and covers open/prepare, play/pause,
+  seek, rate, volume/mute, position, duration, buffering, audio-track selection and stop.
+  Main-thread display setup is queued to the frame timer from the network worker that starts
+  playback.
+- The video is a TV plane **below** the app window. The shell sets `Window.Alpha = true` and
+  gives the player the ElmSharp window handle. The `tizen` in-app view skips the Rune video
+  surface and full-screen black fill, reports its laid-out video rect in logical points, and
+  the library sets AVPlay's display mode to `DST_ROI` with that rect in physical pixels. A
+  transparent Rune swapchain is requested first with an opaque fallback if the GLES config has
+  no alpha compositing mode. Initial wiring still needs on-TV validation of the display handle,
+  transparent compositing and ROI coordinates.
 - Text subtitles stay Rune's overlay (as web); image subtitles (PGS/VobSub) use AVPlay's
   subtitle support if the TV exposes it, otherwise the track is listed with the existing
   "desktop app" explanation.

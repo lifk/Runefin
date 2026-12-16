@@ -3,6 +3,7 @@
 //! same app that desktop and web run.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use rune::{App, AppSpec};
 
@@ -15,6 +16,67 @@ pub use rune::{Key, KeyEvent, Mods, Waker};
 
 static BIG_SCREEN: AtomicBool = AtomicBool::new(false);
 static WINDOW_SCALE: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+static VIDEO_RECT: Mutex<Option<[f32; 4]>> = Mutex::new(None);
+static PLAYER_BACKEND: OnceLock<Box<dyn TizenPlayerBackend>> = OnceLock::new();
+
+/// A media player controlled by the app's in-app session. Implemented by the Tizen host over
+/// AVPlay so `runefin` stays free of unsafe FFI.
+pub trait TizenPlayer: Send + Sync {
+    fn position_ms(&self) -> i64;
+    fn duration_ms(&self) -> Option<i64>;
+    fn set_paused(&self, paused: bool);
+    fn is_paused(&self) -> bool;
+    fn seek_ms(&self, position_ms: i64);
+    fn set_rate(&self, rate: f64);
+    fn set_volume(&self, volume: f64);
+    fn volume(&self) -> f64;
+    fn set_muted(&self, muted: bool);
+    fn is_muted(&self) -> bool;
+    fn audio_tracks(&self) -> (i32, i32);
+    fn select_audio(&self, ordinal: i32);
+    fn buffering(&self) -> Option<u32>;
+    fn error(&self) -> Option<String>;
+    fn has_ended(&self) -> bool;
+    fn stop(&self);
+}
+
+/// The platform player factory. `start` returns the player plus the position its first frame
+/// actually shows, or `None` when the stream begins at zero.
+pub trait TizenPlayerBackend: Send + Sync {
+    fn start(
+        &self,
+        url: &str,
+        start_ms: Option<i64>,
+        passthrough: bool,
+        waker: Option<Waker>,
+    ) -> Result<(Box<dyn TizenPlayer>, Option<i64>), String>;
+    fn start_audio(&self, url: &str) -> Result<Box<dyn TizenPlayer>, String>;
+}
+
+/// Installs the host player once at startup. A second call is ignored.
+pub fn install_player_backend(backend: Box<dyn TizenPlayerBackend>) {
+    let _ = PLAYER_BACKEND.set(backend);
+}
+
+pub fn player_backend() -> Option<&'static dyn TizenPlayerBackend> {
+    PLAYER_BACKEND.get().map(|backend| backend.as_ref())
+}
+
+/// The on-screen video rectangle in logical points, reported by the current in-app view so
+/// the host can position AVPlay behind the transparent hole.
+pub fn set_video_rect(rect: Option<[f32; 4]>) {
+    if let Ok(mut slot) = VIDEO_RECT.lock() {
+        *slot = rect.filter(|r| r[2] > 0.0 && r[3] > 0.0 && r.iter().all(|v| v.is_finite()));
+    }
+}
+
+pub fn video_rect() -> Option<[f32; 4]> {
+    VIDEO_RECT.lock().ok().and_then(|slot| *slot)
+}
+
+pub fn report_video_rect(_s: &mut State, rect: [f32; 4], _tx: &mut rune::Tx) {
+    set_video_rect(Some(rect));
+}
 
 fn init_tizen() -> State {
     let mut state = crate::init();
@@ -36,8 +98,9 @@ pub fn set_window_scale(state: &mut State, scale: f32) -> bool {
 }
 
 /// Builds the app for an embedded host. The caller drives `LayerHost::frame` from its own
-/// display timer and feeds input through the runtime.
-pub fn app(big_screen: bool, scale: f32) -> App<State> {
+/// display timer and feeds input through the runtime. `transparent` asks for an alpha
+/// swapchain so the AVPlay plane can show through the video hole.
+pub fn app(big_screen: bool, scale: f32, transparent: bool) -> App<State> {
     BIG_SCREEN.store(big_screen, Ordering::Relaxed);
     WINDOW_SCALE.store(scale.to_bits(), Ordering::Relaxed);
     if big_screen {
@@ -50,5 +113,7 @@ pub fn app(big_screen: bool, scale: f32) -> App<State> {
         on_key: Some(crate::on_key),
         ..AppSpec::new("Runefin", (1280.0, 720.0), init_tizen, crate::view)
     };
-    App::new(spec).tab_visits_controls(true)
+    App::new(spec)
+        .tab_visits_controls(true)
+        .transparent(transparent)
 }

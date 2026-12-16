@@ -5,6 +5,8 @@
 
 #![warn(unsafe_op_in_unsafe_fn)]
 
+mod player;
+
 use std::cell::RefCell;
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr::NonNull;
@@ -39,6 +41,7 @@ struct Host {
     dirty: bool,
     animating: bool,
     wake_deadline: Option<Instant>,
+    player_deadline: Option<Instant>,
 }
 
 /// Rune workers call the runtime waker from their own threads; the main-thread frame tick
@@ -98,12 +101,14 @@ fn with_host<R>(f: impl FnOnce(&mut Host) -> R) -> Option<R> {
 }
 
 fn stop_current() {
+    player::hide_display();
     let previous = HOST.with(|cell| cell.borrow_mut().take());
     if let Some(mut previous) = previous {
         previous.host.runtime_mut().state.shutdown();
         previous.host.detach_surface();
         drop(previous);
     }
+    player::clear_window();
     // The shell owns the Evas display connection; clear Rune's registration before it can go
     // away so no cached GLES instance outlives the pointer.
     set_linux_display_handle(None);
@@ -159,17 +164,40 @@ pub unsafe extern "C" fn runefin_tizen_start(
     // Rune's Linux GLES/EGL instance needs the live Wayland display connection, not just the raw
     // handle passed to surface creation; the shell keeps it alive until the stop call.
     set_linux_display_handle(Some(raw_display));
+    player::init();
+    player::set_scale(scale);
     let viewport = viewport((config.width, config.height), scale);
     let wake: Waker = Arc::new(|| {
         FRAME_WAKE.store(true, Ordering::Release);
     });
-    let app = runefin::tizen::app(config.big_screen != 0, scale);
+    // Prefer a transparent surface so the AVPlay video plane can show through the in-app
+    // video hole. Some GLES configs do not advertise alpha compositing; fall back to opaque
+    // instead of failing the whole app.
+    let app = runefin::tizen::app(config.big_screen != 0, scale, true);
+    let wake_clone = Arc::clone(&wake);
     // SAFETY: the pointers come from the shell's live Evas window and outlive the host; this
     // function runs on the UI thread as required by LayerHost.
-    let host = unsafe {
+    let host = match unsafe {
         LayerHost::from_window_handle_app(raw_display, raw_window, app, viewport, scale, true, wake)
-    }
-    .map_err(|error| error.to_string());
+    } {
+        Ok(host) => Ok(host),
+        Err(first) => {
+            let app = runefin::tizen::app(config.big_screen != 0, scale, false);
+            // SAFETY: same live handles, still on the UI thread.
+            unsafe {
+                LayerHost::from_window_handle_app(
+                    raw_display,
+                    raw_window,
+                    app,
+                    viewport,
+                    scale,
+                    true,
+                    wake_clone,
+                )
+            }
+            .map_err(|second| format!("{first}; opaque fallback: {second}"))
+        }
+    };
     match host {
         Ok(mut host) => {
             // The S90C's GLES path spends ~90 ms on one backdrop blur on the movie detail
@@ -186,6 +214,7 @@ pub unsafe extern "C" fn runefin_tizen_start(
                     dirty: true,
                     animating: true,
                     wake_deadline: None,
+                    player_deadline: None,
                 });
             });
             0
@@ -204,11 +233,24 @@ pub unsafe extern "C" fn runefin_tizen_start(
 /// noticed without spinning the main loop or redrawing a static screen.
 #[unsafe(no_mangle)]
 pub extern "C" fn runefin_tizen_frame() -> c_int {
+    player::drain_main();
     let wake = FRAME_WAKE.swap(false, Ordering::AcqRel);
-    with_host(|host| {
+    let player_active = player::is_active();
+    let delay = with_host(|host| {
         let now = Instant::now();
         let due = host.wake_deadline.is_some_and(|deadline| deadline <= now);
-        if host.dirty || wake || host.animating || due {
+        let mut run = host.dirty || wake || host.animating || due;
+        if player_active {
+            let deadline = *host
+                .player_deadline
+                .get_or_insert(now + Duration::from_millis(100));
+            if now >= deadline {
+                run = true;
+            }
+        } else {
+            host.player_deadline = None;
+        }
+        if run {
             host.dirty = false;
             let frame = host.host.frame();
             host.animating = frame.animating;
@@ -220,10 +262,15 @@ pub extern "C" fn runefin_tizen_frame() -> c_int {
                     after
                 }
             });
+            if player_active {
+                host.player_deadline = Some(Instant::now() + Duration::from_millis(100));
+            }
         }
         frame_delay(host, Instant::now())
     })
-    .unwrap_or(IDLE_POLL_MS)
+    .unwrap_or(IDLE_POLL_MS);
+    player::update_display(runefin::tizen::video_rect());
+    delay
 }
 
 #[unsafe(no_mangle)]
@@ -237,6 +284,7 @@ pub extern "C" fn runefin_tizen_resize(width: c_int, height: c_int, scale: f32) 
     } else {
         1.0
     };
+    player::set_scale(scale);
     with_host(|host| {
         host.size = size;
         host.scale = scale;
@@ -290,7 +338,13 @@ pub extern "C" fn runefin_tizen_pointer(x: c_int, y: c_int, action: c_int) {
     });
 }
 
-/// Phase 2 placeholder: the AVPlay video rect/hole contract is wired when playback lands.
+/// Gives the player the ElmSharp window handle whose Evas display AVPlay renders over.
+#[unsafe(no_mangle)]
+pub extern "C" fn runefin_tizen_set_player_window(window: *mut c_void) {
+    player::set_window(window);
+}
+
+/// Legacy placeholder retained for the header's ABI; the in-app layout reports its own rect.
 #[unsafe(no_mangle)]
 pub extern "C" fn runefin_tizen_video_rect(
     _x: c_int,

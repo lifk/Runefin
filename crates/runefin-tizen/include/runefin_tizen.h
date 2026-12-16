@@ -50,6 +50,8 @@ int runefin_tizen_frame(void);
 void runefin_tizen_resize(int width, int height, float scale);
 void runefin_tizen_key(int code, int pressed, int repeat);
 void runefin_tizen_pointer(int x, int y, int action);
+/* ElmSharp window handle whose Evas display AVPlay renders over. */
+void runefin_tizen_set_player_window(void *window);
 void runefin_tizen_video_rect(int x, int y, int width, int height, int visible);
 void runefin_tizen_pause(void);
 void runefin_tizen_resume(void);

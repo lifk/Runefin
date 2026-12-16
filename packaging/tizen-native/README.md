@@ -132,6 +132,12 @@ DUID.
 - Keep Rune's `jpeg` feature enabled in `crates/runefin/Cargo.toml`: without it Jellyfin's
   JPEG posters fail to decode and the cards show only the 27×17 placeholder, which looks
   extremely pixelated. `image::tests::rune_decodes_a_fetched_jpeg` guards this.
+- Phase 2 AVPlay wiring lives in `crates/runefin-tizen/src/player.rs`; it `dlopen`s
+  `libcapi-media-player` so the UI still starts if the TV lacks the library. The shell passes
+  `window.Handle` via `runefin_tizen_set_player_window`, sets `window.Alpha = true`, and Rune
+  requests a transparent surface with an opaque fallback. The in-app view reports the video
+  rect and sets AVPlay to `DST_ROI`; first TV checks must confirm the display handle, alpha
+  compositing and ROI coordinate scale.
 - Backdrop blur and blurred text-shadow layers are very expensive on the S90C GLES stack
   (~80–90 ms for the detail Back pill's `backdrop_blur`, ~24 ms for readable-text blur during
   animations). The Tizen host enables Rune's Reduce Transparency mode, and the `tizen` theme

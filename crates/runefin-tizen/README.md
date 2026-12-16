@@ -10,6 +10,8 @@ via Rune's embedded `LayerHost`.
   `rune::embed::LayerHost`; all UI, state and networking stay in `crates/runefin`. It enables
   Rune's Reduce Transparency mode for the TV's GLES stack, and the `tizen` theme fallback
   drops expensive blur layers in favor of translucent fills and flat text shadows.
+  `src/player.rs` is the initial AVPlay backend (loaded with `dlopen`), and the library
+  reports the in-app video rect to it for AVPlay's `DST_ROI` display.
 - On the host, `cargo test -p runefin-tizen` checks the key map, argument validation and the
   unstarted no-op contract. Cross builds use the Tizen 6.0 rootstrap, targeting
   `armv7-unknown-linux-gnueabi` first for the S90C (its shell reports `armv7l`).

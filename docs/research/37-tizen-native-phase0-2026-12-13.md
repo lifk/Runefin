@@ -238,8 +238,30 @@ Enabling `rune/jpeg` adds `zune-jpeg` to Rune's native dependency graph (already
 via the app's `image` crate), and `image::tests::rune_decodes_a_fetched_jpeg` guards the
 feature so a future dependency trim cannot silently regress it.
 
+## Phase 2 player wiring started (2026-12-16)
+
+Initial AVPlay plumbing is in place while the TV is offline:
+
+- `runefin::tizen` now defines a safe `TizenPlayer` / `TizenPlayerBackend` seam and a
+  validated video-rect handoff from the in-app view.
+- `crates/runefin-tizen/src/player.rs` loads `libcapi-media-player` via `dlopen`/`dlsym`,
+  creates and prepares the player on the UI thread, registers callbacks that wake Rune, maps
+  play/pause/seek/rate/volume/mute/track/duration/position/error/completion, and updates the
+  AVPlay `DST_ROI` display rect from the in-app layout while keeping the surface polled at
+  10 Hz during playback.
+- The shell sets `window.Alpha = true` and hands `window.Handle` to the library. The Tizen
+  in-app view draws no black root fill and omits the Rune `NativeSurface`; it reports the
+  laid-out video rect instead. The host requests a transparent Rune swapchain and retries
+  opaque if the GLES config rejects alpha compositing.
+- On the TV, first verify `libcapi-media-player.so.0` resolves, that passing the ElmSharp
+  window handle to `player_set_display(OVERLAY, …)` produces visible video, whether the S90C
+  GLES config accepts transparent compositing, and that `player_set_display_roi_area` uses
+  the expected pixel coordinates. Then verify start/seek/pause/end/error and audio tracks.
+  Text subtitles remain Rune's overlay; image subtitle tracks and AVPlay colour-facts reporting
+  are still open.
+
 ## Next
 
 1. Visually confirm the Runefin connect screen on the S90C, then exercise Home, detail, library,
    D-pad/Back and 60 fps checks in `docs/design-tizen-native.md` §4.3–4.5.
-2. Start Phase 2: `player_tizen` over AVPlay and the video hole/compositing contract.
+2. Validate the Phase 2 AVPlay wiring on the S90C and add image-subtitle/track support.
