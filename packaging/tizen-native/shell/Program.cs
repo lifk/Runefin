@@ -93,10 +93,10 @@ internal sealed class ShellApp : CoreUIApplication
                 return;
             }
             running = true;
-            // A frame blocks in GLES present for ~20 ms. EcoreAnimator's 1/60 s tick is then
-            // always overdue, so Ecore's main loop never polls Evas input (keys arrived ~20 s
-            // late). A zero-interval Ecore timer yields to the main loop's fd poll each pass.
-            animator = EcoreMainloop.AddTimer(0.0, OnAnimatorTick);
+            // Rune's frame tick returns the delay until the next frame: 0 while animating, a
+            // timer deadline, or an idle poll to notice worker wakes. Reschedule an Ecore timer
+            // with that delay instead of continuously presenting a static screen.
+            ScheduleNext(0);
         }
         catch (Exception error)
         {
@@ -110,6 +110,7 @@ internal sealed class ShellApp : CoreUIApplication
         {
             paused = true;
             RunefinNative.runefin_tizen_pause();
+            CancelTimer();
         }
         base.OnPause();
     }
@@ -123,6 +124,7 @@ internal sealed class ShellApp : CoreUIApplication
         {
             RunefinNative.runefin_tizen_resume();
             paused = false;
+            RequestFrame();
         }
     }
 
@@ -134,9 +136,34 @@ internal sealed class ShellApp : CoreUIApplication
 
     private bool OnAnimatorTick()
     {
+        animator = IntPtr.Zero;
+        if (!running)
+            return false;
+        var delay = paused ? 50 : RunefinNative.runefin_tizen_frame();
+        ScheduleNext(delay);
+        return false;
+    }
+
+    private void CancelTimer()
+    {
+        if (animator != IntPtr.Zero)
+        {
+            EcoreMainloop.RemoveTimer(animator);
+            animator = IntPtr.Zero;
+        }
+    }
+
+    private void ScheduleNext(int delayMs)
+    {
+        CancelTimer();
+        animator = EcoreMainloop.AddTimer(Math.Max(0, delayMs) / 1000.0, OnAnimatorTick);
+    }
+
+    // Input and resize do not wait for the idle poll: replace the timer with an immediate one.
+    private void RequestFrame()
+    {
         if (running && !paused)
-            RunefinNative.runefin_tizen_frame();
-        return true;
+            ScheduleNext(0);
     }
 
     private void OnKeyDown(object? sender, EvasKeyEventArgs e)
@@ -149,6 +176,7 @@ internal sealed class ShellApp : CoreUIApplication
         var repeat = heldKeys.Contains(e.KeyName) ? 1 : 0;
         heldKeys.Add(e.KeyName);
         RunefinNative.runefin_tizen_key(code, 1, repeat);
+        RequestFrame();
     }
 
     private void OnKeyUp(object? sender, EvasKeyEventArgs e)
@@ -158,7 +186,10 @@ internal sealed class ShellApp : CoreUIApplication
         heldKeys.Remove(e.KeyName);
         var code = Keys.ForKeyName(e.KeyName);
         if (code != 0)
+        {
             RunefinNative.runefin_tizen_key(code, 0, 0);
+            RequestFrame();
+        }
     }
 
     private void ReadSize()
@@ -166,11 +197,25 @@ internal sealed class ShellApp : CoreUIApplication
         if (window is null)
             return;
         var geometry = window.Geometry;
-        if (geometry.Width > 0 && geometry.Height > 0)
+        var w = geometry.Width;
+        var h = geometry.Height;
+        if (w <= 1 || h <= 1)
         {
-            width = geometry.Width;
-            height = geometry.Height;
-            scale = Math.Clamp(height / 720f, 1.0f, 4.0f);
+            // ElmSharp reports 1x1 before the TV's window manager applies the full-screen
+            // geometry; use the screen size for the first surface so it starts at 1080p
+            // instead of building the runtime at 1x1.
+            var screen = window.ScreenSize;
+            if (screen.Width > 1 && screen.Height > 1)
+            {
+                w = screen.Width;
+                h = screen.Height;
+            }
+        }
+        if (w > 0 && h > 0)
+        {
+            width = w;
+            height = h;
+            scale = Math.Clamp(h / 720f, 1.0f, 4.0f);
         }
     }
 
@@ -178,21 +223,18 @@ internal sealed class ShellApp : CoreUIApplication
     {
         var oldWidth = width;
         var oldHeight = height;
+        var oldScale = scale;
         ReadSize();
-        if (running && (width != oldWidth || height != oldHeight))
+        if (running && (width != oldWidth || height != oldHeight || Math.Abs(scale - oldScale) > 0.001f))
         {
-            RunefinNative.runefin_tizen_resize(width, height);
-            RunefinNative.runefin_tizen_frame();
+            RunefinNative.runefin_tizen_resize(width, height, scale);
+            RequestFrame();
         }
     }
 
     private void Shutdown()
     {
-        if (animator != IntPtr.Zero)
-        {
-            EcoreMainloop.RemoveTimer(animator);
-            animator = IntPtr.Zero;
-        }
+        CancelTimer();
         if (running)
         {
             running = false;
@@ -249,10 +291,10 @@ internal static class RunefinNative
     internal static extern int runefin_tizen_start(IntPtr display, IntPtr window, ref RunefinTizenConfig config);
 
     [DllImport("librunefin_tizen.so")]
-    internal static extern void runefin_tizen_frame();
+    internal static extern int runefin_tizen_frame();
 
     [DllImport("librunefin_tizen.so")]
-    internal static extern void runefin_tizen_resize(int width, int height);
+    internal static extern void runefin_tizen_resize(int width, int height, float scale);
 
     [DllImport("librunefin_tizen.so")]
     internal static extern void runefin_tizen_key(int code, int pressed, int repeat);

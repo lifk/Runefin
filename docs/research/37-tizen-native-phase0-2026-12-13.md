@@ -170,6 +170,61 @@ D-pad/Back input through the real remote, in-app keyboard typing, frame pacing
 (`RUNE_FRAME_LOG` / frame timing) and AVPlay. The old probe (`blue`) and spike packages remain
 installed on the TV from earlier tests.
 
+## Follow-up 2026-12-15: keyboard lanes, scaling and idle frames
+
+The login and Home screens render and the in-app keyboard's D-pad row/lane navigation works
+through Rune's directional focus; a Runtime test covers A → Down → Z → Up → A and Right → A → S.
+
+Two S90C-host issues showed up after login (slow UI, pixelated artwork):
+
+1. **Wrong first size and scale.** `Window.Geometry` is 1x1 during `OnCreate` until the TV
+   realizes the full-screen window, so the shell started Rune with `width=1, height=1, scale=1`.
+   The following resize updated the size but not the scale: `runefin_tizen_resize` kept the
+   host's `scale` and the embedded host never runs Rune's `on_window_geometry`, so the runtime
+   stayed at `env.scale=1` and `image_scale=1`. The app therefore requested 360 px posters and
+   1280 px backdrops for a 1080p surface (the TV cache held 42 keys at 360 and 42 new keys at
+   540). The shell now falls back to `Window.ScreenSize` for the first config, passes `scale`
+   with every resize, and `runefin_tizen_resize` updates both the Rune viewport/scale and the
+   app's art scale (1920x1080 / 720 = 1.5, so posters request 540 and backdrops 1920).
+2. **Continuous presenting while idle.** Every zero-interval timer tick called `LayerHost::frame()`,
+   which always acquires and presents a drawable (~20 ms in GLES present); the process stayed
+   busy and the GPU/CPU were always rendering even on a static screen. `runefin_tizen_frame`
+   now returns the milliseconds until the next check and renders only when input/resize made
+   the host dirty, Rune reports `animating`, a `wake_after_secs` deadline is due, or a Rune
+   worker called the waker. The shell schedules an `Ecore` timer with that delay (50 ms idle
+   poll, immediate timer on key/resize). On the S90C the process settles to 0% CPU with all
+   render threads asleep after the initial Home image decode burst, while key injection wakes
+   it again.
+
+## Performance profiling on the S90C (2026-12-16)
+
+The slow screen was the movie detail page, not the renderer as a whole:
+
+- Blank frame: ~11 ms; login screen: ~16.4 ms/frame steady (60 fps).
+- Detail page with the backdrop and gradients only: ~10.6 ms.
+- Adding the Back `frosted_pill` (which uses `backdrop_blur(12)`): ~102 ms; removing that
+  blur drops plain key-updated frames to ~11–35 ms, so the one backdrop-blur pass cost
+  ~80–90 ms.
+- Removing `readable_text`'s `.blur(2.0)` shadow layer saved ~24 ms on animated frames.
+- Even without the Back blur, spring animation frames still measured ~175–238 ms before the
+  text-shadow change; the remaining full-scene redraw cost needs another measurement after
+  both effect changes are installed.
+
+Prepared for the next TV round:
+
+- `runefin_tizen_start` enables Rune's system Reduce Transparency mode, removing backdrop
+  blur passes without changing desktop/web snapshots.
+- On the `tizen` feature, `frosted`/`frosted_pill` skip backdrop blur and use stronger
+  translucent fills; `readable_text` uses a flat offset shadow copy instead of a blur layer.
+- The existing Settings → Reduced motion row now calls `cx.reduced_motion(s.reduce_motion)`,
+  so the TV can be tested with spring/travel transitions landing instantly if animated
+  redraws remain over budget.
+- Next checks: rebuild/install the arm TPK, re-measure detail-page key and animation frames,
+  verify text/pill legibility, and toggle Reduced motion on the TV as the fallback comparison.
+  If animated detail redraws are still >50 ms after both changes, isolate the remaining
+  hero/section layers (shadows, poster rows, or offscreen sections) before deciding whether a
+  lightweight renderer path is justified.
+
 ## Next
 
 1. Visually confirm the Runefin connect screen on the S90C, then exercise Home, detail, library,

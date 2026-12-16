@@ -9,6 +9,8 @@ use std::cell::RefCell;
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr::NonNull;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use runefin::tizen::{
     Key, KeyEvent, LayerHost, Mods, State, Waker,
@@ -34,6 +36,31 @@ struct Host {
     window: NonNull<c_void>,
     size: (u32, u32),
     scale: f32,
+    dirty: bool,
+    animating: bool,
+    wake_deadline: Option<Instant>,
+}
+
+/// Rune workers call the runtime waker from their own threads; the main-thread frame tick
+/// drains this flag and renders the result.
+static FRAME_WAKE: AtomicBool = AtomicBool::new(false);
+
+/// How long an idle app waits between cheap wake checks. Input and worker wakes still set
+/// dirty/wake state, so this only bounds how late a background completion is noticed.
+const IDLE_POLL_MS: c_int = 50;
+
+fn frame_delay(host: &Host, now: Instant) -> c_int {
+    if host.animating || FRAME_WAKE.load(Ordering::Acquire) {
+        return 0;
+    }
+    let Some(deadline) = host.wake_deadline else {
+        return IDLE_POLL_MS;
+    };
+    if deadline <= now {
+        return 0;
+    }
+    let millis = deadline.duration_since(now).as_millis();
+    millis.clamp(1, IDLE_POLL_MS as u128) as c_int
 }
 
 thread_local! {
@@ -133,8 +160,10 @@ pub unsafe extern "C" fn runefin_tizen_start(
     // handle passed to surface creation; the shell keeps it alive until the stop call.
     set_linux_display_handle(Some(raw_display));
     let viewport = viewport((config.width, config.height), scale);
-    let wake: Waker = Arc::new(|| {});
-    let app = runefin::tizen::app(config.big_screen != 0);
+    let wake: Waker = Arc::new(|| {
+        FRAME_WAKE.store(true, Ordering::Release);
+    });
+    let app = runefin::tizen::app(config.big_screen != 0, scale);
     // SAFETY: the pointers come from the shell's live Evas window and outlive the host; this
     // function runs on the UI thread as required by LayerHost.
     let host = unsafe {
@@ -142,7 +171,11 @@ pub unsafe extern "C" fn runefin_tizen_start(
     }
     .map_err(|error| error.to_string());
     match host {
-        Ok(host) => {
+        Ok(mut host) => {
+            // The S90C's GLES path spends ~90 ms on one backdrop blur on the movie detail
+            // screen. Rune's Reduce Transparency switch removes backdrop blur passes at paint
+            // time; the theme supplies opaque-enough fills for those panels on Tizen.
+            host.runtime_mut().set_system_reduced_transparency(true);
             HOST.with(|cell| {
                 *cell.borrow_mut() = Some(Host {
                     host,
@@ -150,6 +183,9 @@ pub unsafe extern "C" fn runefin_tizen_start(
                     window,
                     size: (config.width, config.height),
                     scale,
+                    dirty: true,
+                    animating: true,
+                    wake_deadline: None,
                 });
             });
             0
@@ -162,22 +198,51 @@ pub unsafe extern "C" fn runefin_tizen_start(
     }
 }
 
+/// Advances the runtime and presents only when the app needs a frame. Returns the delay in
+/// milliseconds until the next call: 0 while animating or for an immediate wake request, a
+/// timer deadline for the rest, and at most `IDLE_POLL_MS` while idle so worker wakes are
+/// noticed without spinning the main loop or redrawing a static screen.
 #[unsafe(no_mangle)]
-pub extern "C" fn runefin_tizen_frame() {
+pub extern "C" fn runefin_tizen_frame() -> c_int {
+    let wake = FRAME_WAKE.swap(false, Ordering::AcqRel);
     with_host(|host| {
-        let _ = host.host.frame();
-    });
+        let now = Instant::now();
+        let due = host.wake_deadline.is_some_and(|deadline| deadline <= now);
+        if host.dirty || wake || host.animating || due {
+            host.dirty = false;
+            let frame = host.host.frame();
+            host.animating = frame.animating;
+            let after = Instant::now();
+            host.wake_deadline = frame.wake_after_secs.map(|seconds| {
+                if seconds.is_finite() && seconds > 0.0 {
+                    after + Duration::from_secs_f64(seconds)
+                } else {
+                    after
+                }
+            });
+        }
+        frame_delay(host, Instant::now())
+    })
+    .unwrap_or(IDLE_POLL_MS)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn runefin_tizen_resize(width: c_int, height: c_int) {
+pub extern "C" fn runefin_tizen_resize(width: c_int, height: c_int, scale: f32) {
     if width <= 0 || height <= 0 {
         return;
     }
     let size = (width as u32, height as u32);
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale.max(1.0)
+    } else {
+        1.0
+    };
     with_host(|host| {
         host.size = size;
-        host.host.resize(viewport(size, host.scale), host.scale);
+        host.scale = scale;
+        host.dirty = true;
+        host.host.resize(viewport(size, scale), scale);
+        runefin::tizen::set_window_scale(&mut host.host.runtime_mut().state, scale);
     });
 }
 
@@ -193,6 +258,7 @@ pub extern "C" fn runefin_tizen_key(code: c_int, pressed: c_int, repeat: c_int) 
         mods: Mods::default(),
     };
     with_host(|host| {
+        host.dirty = true;
         let runtime = host.host.runtime_mut();
         if pressed != 0 {
             if repeat != 0 {
@@ -210,6 +276,7 @@ pub extern "C" fn runefin_tizen_key(code: c_int, pressed: c_int, repeat: c_int) 
 #[unsafe(no_mangle)]
 pub extern "C" fn runefin_tizen_pointer(x: c_int, y: c_int, action: c_int) {
     with_host(|host| {
+        host.dirty = true;
         let scale = host.scale.max(1.0);
         let x = x as f32 / scale;
         let y = y as f32 / scale;
@@ -242,6 +309,7 @@ pub extern "C" fn runefin_tizen_pause() {
 #[unsafe(no_mangle)]
 pub extern "C" fn runefin_tizen_resume() {
     let result = with_host(|host| {
+        host.dirty = true;
         if host.host.has_surface() {
             return Ok(());
         }
@@ -348,8 +416,8 @@ mod tests {
 
     #[test]
     fn calls_before_start_are_noops() {
-        runefin_tizen_frame();
-        runefin_tizen_resize(1920, 1080);
+        let _ = runefin_tizen_frame();
+        runefin_tizen_resize(1920, 1080, 1.5);
         runefin_tizen_key(5, 1, 0);
         runefin_tizen_pointer(100, 100, 0);
         runefin_tizen_pause();

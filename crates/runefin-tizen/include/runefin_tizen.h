@@ -45,8 +45,9 @@ typedef struct {
    probe). Returns 0 when the GPU and surface are ready; non-zero names the failure through
    runefin_tizen_last_error(). All functions are main-thread only. */
 int runefin_tizen_start(void *display, void *window, const RunefinTizenConfig *config);
-void runefin_tizen_frame(void);
-void runefin_tizen_resize(int width, int height);
+/* Advances and presents only when needed; returns milliseconds until the next call. */
+int runefin_tizen_frame(void);
+void runefin_tizen_resize(int width, int height, float scale);
 void runefin_tizen_key(int code, int pressed, int repeat);
 void runefin_tizen_pointer(int x, int y, int action);
 void runefin_tizen_video_rect(int x, int y, int width, int height, int visible);

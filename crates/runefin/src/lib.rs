@@ -111,13 +111,13 @@ use state::{Route, State, Step, TextTarget};
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let bench = crate::bench::view_started();
-    // A TV remote's OK button arrives as Return: let it press the focused control, not only
-    // the rows and links that already take it. The desk layout keeps Return for the default
-    // button, so the opt-in follows the big-screen flag (it used to be a process-wide switch
-    // set at startup, which leaked between tests in one binary).
+    // A TV remote's OK arrives as Return: press the focused control, not just rows and links.
+    // Follows the big-screen flag (a process-wide switch leaked between tests in one binary).
     if s.big_screen {
         cx.press_on_return();
     }
+    // Settings -> Reduced motion: land transitions and travel instead of spring frames.
+    cx.reduced_motion(s.reduce_motion);
     // The root's own rect is the window's content size; remembering it makes the next launch
     // open at the size the reader left. The write itself happens on close, not here.
     // Rune calls an element's own key handler before its focus-group navigation. Without this

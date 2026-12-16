@@ -1,8 +1,8 @@
 # Tizen native probe and Phase 1 shell
 
 Status: **probe and Phase 1 shell build for arm; the Phase 1 shell initializes its GPU surface
-on the S90C (`surface=0`, `runefin_tizen_start=0`, frame loop running). Visual screen/input
-checks are still pending.** The probe is the go/no-go from `docs/design-tizen-native.md`: it asks
+on the S90C (`surface=0`, `runefin_tizen_start=0`), renders the login and Home screens, and
+supports remote/keyboard input. Full frame-pacing checks and AVPlay are still pending.** The probe is the go/no-go from `docs/design-tizen-native.md`: it asks
 whether a wgpu surface can render into the Wayland surface behind an ElmSharp window. The
 `shell/` project is the Phase 1 .NET host for `crates/runefin-tizen`.
 
@@ -25,9 +25,10 @@ wgpu error.
 
 `shell/` is the ElmSharp host that loads the real Runefin app: it calls the C surface probe as
 `librunefin_surface.so`, starts `librunefin_tizen.so` (`crates/runefin-tizen`) with the Evas
-window's Wayland handles, drives `runefin_tizen_frame` from `EcoreAnimator`, maps remote keys to
-the C ABI key enum, and forwards resize/pause/resume/terminate. On start failure it shows a label
-with the C ABI error instead of a blank screen.
+window's Wayland handles and screen/scale, schedules `runefin_tizen_frame` on an `Ecore` timer
+using the delay it returns, maps remote keys to the C ABI key enum, and forwards
+resize/pause/resume/terminate. On start failure it shows a label with the C ABI error instead of a
+blank screen.
 
 Build the C probe first (`build.sh native arm`), then the shell + Rust cdylib + package:
 
@@ -122,7 +123,19 @@ DUID.
   `Environment.SetEnvironmentVariable` does not reach native `getenv`.
 - The shell's error `Label` must set `SlideMode = LabelSlideMode.None` and a wrap type; the
   default slides long text and only shows a fragment at a time.
-- Drive `runefin_tizen_frame` from a zero-interval `EcoreMainloop.AddTimer`, not
-  `EcoreAnimator`: a frame takes ~20 ms in GLES present, so the animator's 1/60 s tick stays
-  overdue and keeps Ecore from polling Evas input events (keys arrive ~20 s late). Call
-  `window.PullUp()` and `window.Active()` on show/resume for keyboard focus.
+- Do not drive frames with `EcoreAnimator`: a frame takes ~20 ms in GLES present, so the
+  animator's 1/60 s tick stays overdue and keeps Ecore from polling Evas input events (keys
+  arrive ~20 s late). `runefin_tizen_frame` now returns the next-check delay and the shell
+  reschedules an `EcoreMainloop.AddTimer`; an idle screen does not present frames, while
+  input/resize schedule an immediate tick. Call `window.PullUp()` and `window.Active()` on
+  show/resume for keyboard focus.
+- Backdrop blur and blurred text-shadow layers are very expensive on the S90C GLES stack
+  (~80–90 ms for the detail Back pill's `backdrop_blur`, ~24 ms for readable-text blur during
+  animations). The Tizen host enables Rune's Reduce Transparency mode, and the `tizen` theme
+  path uses stronger translucent fills and flat offset text shadows instead of blur layers.
+  Settings → Reduced motion is wired to Rune and can be used to test instant transitions.
+- ElmSharp reports a 1x1 `Window.Geometry` before the window manager realizes it; fall back
+  to `Window.ScreenSize` for the initial surface and pass the computed `scale` on every
+  `runefin_tizen_resize`. The embedded host does not receive Rune's native geometry hook, so
+  the Tizen ABI must update the runtime scale and art scale itself or images are fetched at
+  360 px for 1080p (pixelated backdrops).

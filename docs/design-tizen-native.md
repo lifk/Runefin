@@ -104,8 +104,9 @@ library is the real client.
   and `RunefinTizenConfig` to `runefin_tizen_start`. The library creates the wgpu GLES surface
   from those raw handles and owns all drawing; the `GLView` path stays a fallback if Evas
   overwrites the surface.
-- Drives a 60 Hz `EcoreAnimator` (or an `Ecore` timer calibrated to the display) calling
-  `runefin_tizen_frame`; a frame that reports no damage skips presentation.
+- Schedules an `Ecore` timer with the delay returned by `runefin_tizen_frame` and calls it
+  again when due. The library presents only for input, animation, a timer deadline or a
+  worker wake, so a static screen does not redraw every display tick.
 - Forwards `KeyDown`/`KeyUp` (D-pad, Back, media, colour keys) and pointer events to the
   C ABI. The app's key handling stays in `crates/runefin` (`on_key`, `tv_focus`).
 - Forwards `OnPause`, `OnResume`, `OnTerminate` and window resize.
@@ -126,8 +127,8 @@ typedef struct {
 } RunefinTizenConfig;
 
 int  runefin_tizen_start(void *display, void *window, const RunefinTizenConfig *config);
-void runefin_tizen_frame(void);
-void runefin_tizen_resize(int width, int height);
+int  runefin_tizen_frame(void);
+void runefin_tizen_resize(int width, int height, float scale);
 void runefin_tizen_key(int code, int pressed, int repeat);
 void runefin_tizen_pointer(int x, int y, int action);
 void runefin_tizen_video_rect(int x, int y, int width, int height, int visible);
@@ -168,20 +169,35 @@ display/window pair. The Tizen target uses that existing path rather than a new 
   native `std::env::set_var` (a .NET `Environment.SetEnvironmentVariable` does not update the
   native environment); the `tizen` Cargo feature links `rune/gles`.
 - **Frames.** `LayerHost::frame()` renders into the surface and reports whether it drew,
-  whether animation continues, and the next wake deadline. A frame blocks in GLES present
-  for ~20 ms on the S90C, so the shell drives it with a zero-interval
-  `EcoreMainloop.AddTimer` rather than `EcoreAnimator`: an animator's 1/60 s tick stays
-  overdue when every frame takes longer, which starved Ecore's fd poll and delayed Evas key
-  events by ~20 s. `window.PullUp()` and `window.Active()` are called on show and resume so
-  the window owns keyboard focus.
+  whether animation continues, and the next wake deadline. `runefin_tizen_frame` gates the
+  call on input/dirty state, `animating`, the wake deadline and a worker-wake flag, and
+  returns the milliseconds until the next check (0 while animating, a timer deadline, or a
+  50 ms idle poll). The shell reschedules an `Ecore` timer with that delay; an idle screen
+  consumes no GPU frames, and input/resize replace the timer with an immediate one. A frame
+  blocks in GLES present for ~20 ms on the S90C, so `EcoreAnimator` is not used: its 1/60 s
+  tick stayed overdue when every frame took longer, which starved Ecore's fd poll and
+  delayed Evas key events by ~20 s. `window.PullUp()` and `window.Active()` are called on
+  show and resume so the window owns keyboard focus.
+- **Effects and motion.** The S90C GLES stack makes backdrop blur and offscreen text-blur
+  layers disproportionately expensive: profiling the movie detail page measured ~90 ms for the
+  Back pill's `backdrop_blur(12)` alone and ~24 ms for per-label `.blur(2.0)` shadows on
+  animated redraws. The Tizen host turns on Rune's Reduce Transparency mode (dropping backdrop
+  blur passes at paint time), the `tizen` feature skips those blur layers and gives frosted
+  panels a stronger translucent fill, and `readable_text` uses a flat offset copy instead of a
+  blurred shadow. The app's Settings → Reduced motion row is wired to `Cx::reduced_motion`, so
+  a TV can land springs immediately if animation redraws still cost too much.
 - **Input.** The shell maps remote keys to the stable `RUNEFIN_TIZEN_KEY_*` constants; the
   library translates them to `rune::KeyEvent` and feeds the app's `on_key`/runtime exactly as
   the web and desktop entries do. Pointer actions are translated the same way.
 - **Lifecycle.** Pause detaches the surface; resume reattaches it to the stored Wayland
   handles. The app's `poll` keeps its state; no work on the UI thread.
-- **Entry.** `crates/runefin-tizen` is the cdylib owning the pointer/FFI seam and
-  `LayerHost`; `runefin::tizen::app(big_screen)` builds the same `AppSpec`
-  (init/setup/poll/on_key/view) for it.
+- **Entry and scale.** `crates/runefin-tizen` is the cdylib owning the pointer/FFI seam and
+  `LayerHost`; `runefin::tizen::app(big_screen, scale)` builds the same `AppSpec`
+  (init/setup/poll/on_key/view) for it. The embedded host does not run Rune's native
+  `on_window_geometry` hook, so the Tizen ABI applies the host scale (1080p / 720 = 1.5) to
+  the runtime and the app's art scale at start and on resize. The shell falls back to
+  `Window.ScreenSize` when ElmSharp reports the pre-realize 1x1 geometry, so the first
+  surface is 1920x1080 rather than starting at 1x1.
 - **Target identity.** Tizen's Rust targets are standard Linux targets, not
   `target_os = "tizen"`: the S90C reports `armv7l`, so the first target is
   `armv7-unknown-linux-gnueabi`. Runefin therefore selects platforms with Cargo features:
@@ -215,8 +231,9 @@ and starts in under a second, with no server transcode.
 
 ### 4.5 Frame loop and performance
 
-- 60 Hz target, 16.7 ms budget. Rune's `frame()` presents only when the app reports damage;
-  an idle screen draws nothing (the same contract as `poll`).
+- 60 Hz target, 16.7 ms budget. The Tizen frame gate presents only for input, animation,
+  timers or worker wakes; an idle screen draws nothing and parks the main loop on its timer
+  and fd poll.
 - No synchronous I/O on the UI thread. `Latest` runs on native threads; the API calls are
   ordinary blocking Rust on those threads, so the web transport problem disappears.
 - First frame target: **< 1.5 s** on the S90C (the web app's wasm compile alone was ~2.2 s;
@@ -264,7 +281,10 @@ builds the .NET shell and packages `out/org.runefin.app-<arch>.tpk`. `cargo test
 runefin-tizen` exercises the key map, argument validation and unstarted no-op contract on the
 host. The armv7 TPK installs and launches on the S90C via `rn-tizen install`; on the TV the
 C surface probe returns 0, `runefin_tizen_start` returns 0, and the shell's animator keeps
-calling `frame()`. The visual screen, remote-input and frame-pacing checks are still pending.
+calling `frame()`. The S90C renders the login and Home screens, the on-screen keyboard
+supports D-pad row/lane navigation, and `runefin_tizen_frame` returns a next-check delay so
+idle screens sleep instead of redrawing; full frame-pacing/visual sign-off and AVPlay remain
+pending.
 
 Signing:
 

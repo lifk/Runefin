@@ -428,9 +428,13 @@ fn shadowed_with(
         main = main.max_lines(lines).w_full();
         layer = layer.w_full();
     }
-    layer
-        .child(el().absolute(0.0, 1.5).w_full().blur(2.0).child(shadow))
-        .child(main)
+    let mut shadow_layer = el().absolute(0.0, 1.5).w_full().child(shadow);
+    // A blur pass per shadowed label is costly on the Tizen TV's GLES stack; a flat offset
+    // copy keeps the contrast without another layer.
+    if !cfg!(feature = "tizen") {
+        shadow_layer = shadow_layer.blur(2.0);
+    }
+    layer.child(shadow_layer).child(main)
 }
 
 /// A deterministic two-stop wash for an item without artwork. The seed is the item id, so a
@@ -613,10 +617,19 @@ pub mod elevation {
     /// A panel over video: frost what is behind it, tint the frost, then a hairline and
     /// elevation. `El::backdrop_blur` blurs the frame already drawn; four elements may blur in
     /// one frame, so frost the open panel and the control bar, not every menu.
-    pub fn frosted(mut el: El, t: &Theme) -> El {
+    pub fn frosted(el: El, t: &Theme) -> El {
+        let fill = if cfg!(feature = "tizen") {
+            t.card.alpha(0.72)
+        } else {
+            t.card.alpha(0.52)
+        };
+        let mut el = if cfg!(feature = "tizen") {
+            el
+        } else {
+            el.backdrop_blur(16.0)
+        };
         el = el
-            .backdrop_blur(16.0)
-            .fill(t.card.alpha(0.52))
+            .fill(fill)
             // A sheen from the top edge reads as glass even when the frame behind is dark;
             // without it the tint on a night scene looks like an opaque panel.
             .gradient(Color::WHITE.alpha(0.06), Color::TRANSPARENT)
@@ -628,6 +641,8 @@ pub mod elevation {
     pub fn frosted_pill(el: El, t: &Theme) -> El {
         let base = if super::is_light() {
             t.card.alpha(0.82)
+        } else if cfg!(feature = "tizen") {
+            t.card.alpha(0.72)
         } else {
             Color::WHITE.alpha(0.11)
         };
@@ -636,8 +651,12 @@ pub mod elevation {
         } else {
             Color::WHITE.alpha(0.18)
         };
-        el.backdrop_blur(12.0)
-            .fill(base)
+        let el = if cfg!(feature = "tizen") {
+            el
+        } else {
+            el.backdrop_blur(12.0)
+        };
+        el.fill(base)
             .gradient(Color::WHITE.alpha(0.05), Color::TRANSPARENT)
             .outline(1.0, 0.0, border)
     }
