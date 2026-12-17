@@ -96,12 +96,61 @@ Verification:
   `platform/embed`, GL image/hot-pipeline fast paths). Porting these to the direct backend means
   writing a new EGL/GLES3 backend and its shader/bind layout path, not resolving merge conflicts.
 
+## Upstream issue scan — direction (2026-12-17)
+
+GitHub issue/PR scan of `anomalyco/rune` (open issues and targeted searches; issue data read
+2026-12-17):
+
+- **Intentional wgpu/GLES removal, not an oversight.** #5513 (merged 2026-12-10) had added a Linux
+  OpenGL/GLES fallback backend; #7994 (merged 2026-12-15) made the first-party direct backends
+  the default everywhere; #8098 (merged 2026-12-16, "zero vendored packages") then deleted
+  `wgpu`/`wgpu-hal`/`naga`, removed all `[patch.crates-io]` entries, and left `gles`/`webgl` only
+  as deprecated compatibility aliases. Rune now ships direct Metal, DX12, Vulkan, WebGPU and Noop
+  backends plus a first-party WGSL→MSL/HLSL/SPIR-V compiler; there is no GLSL/ESSL output or
+  GL/GLES backend in the current architecture.
+- **#9357 "Graphics Compatibility for Older Hardware on Linux" (open, 2026-12-17, 3 comments,
+  needs-design + escalated):** requests OpenGL ES 2.0/GL 3.1 or GLES 3.0 support. The maintainer
+  bot's analysis says the current lean is to keep pre-Vulkan Linux hardware on `CpuPainter` (and
+  close CPU-painter gaps) rather than re-introduce `wgpu`/`naga` or build a new GL/GLES backend
+  and GLSL emitter; the issue is explicitly waiting on a human maintainer decision. No
+  maintainer reply accepting GLES appears in the thread yet.
+- **#8134 "Embedding a third-party wgpu renderer under the direct backends" (open, 2026-12-17,
+  needs-design + escalated):** a downstream app in the same position asks how to keep using
+  `wgpu` after #8098. The triage says sharing Rune's Vulkan/DX12 device with `wgpu-hal` is not
+  safely viable and asks whether Rune should depend on upstream `wgpu` at all; the reply leans to
+  staying strictly wgpu-free and using the `NativeSurface` boundary. A comment also points out
+  that Slint maintains parallel wgpu versions via feature gates, but no Rune plan to do so is
+  recorded.
+- **#8958 (open, Windows CPU-only sizing):** human maintainer response confirms the preferred
+  shape for backend selection is additive default-on backend features (mirroring
+  `metal-backend`, with `cpu-boot` independent) and explicit CPU fallback for GPU-less windows.
+  This reinforces that the project is moving toward smaller optional direct backends plus
+  `CpuPainter` fallback, not toward adding/restoring a GLES stack.
+- **#6743 (closed, 32-bit ARM Android):** triage found no architectural blockers for
+  `armv7-linux-androideabi` in Rune itself, but the supported platform docs/CI cover macOS,
+  Windows, Linux, iOS, Android and web only. A GitHub search for **Tizen** across Rune issues
+  returned zero results; Tizen and GLES-only Linux TVs are not on upstream's platform matrix.
+
+**Direction read:** upstream has deliberately committed to zero-vendored, first-party direct
+backends (Metal/DX12/Vulkan/WebGPU/Noop), `CpuPainter` as the GPU-less fallback, and small binary
+footprints. A GLES/EGL backend or a reintroduced wgpu stack would work against that direction and
+is currently only an open design question (#9357), not a planned feature. The issue thread's own
+lean is CPU rendering for GL-only Linux hosts.
+
+**Implication for Runefin:** assume the Tizen target needs a **permanent fork** (or a separately
+maintained first-party GLES backend) rather than a temporary patch that will land upstream. Keep
+`clean/2026-12-17` / `runefin/player` as the Tizen baseline; treat further upstream upgrades as a
+porting project, and watch #9357 / any new GLES PR before investing in a direct-GLES port. If we
+do build one, it should be scoped as an upstreamable first-party `rune-gpu` backend + GLSL/ESSL
+descendant in `rune-wgsl` (or as a separate Tizen branch) rather than further growing the old
+wgpu-hal patch stack.
+
 ## Options / next decision
 
-1. **Pin at the c7fd upgrade for now** (current state). Keep Tizen on GLES with the existing
-   fork patch; treat the 1,057 newer upstream commits as unavailable until a GLES decision is
-   made. Selective backports need to be checked case by case and can conflict with the old
-   renderer split.
+1. **Pin at the c7fd upgrade for now** (current state; likely the permanent Tizen fork path).
+   Keep Tizen on GLES with the existing fork patch; treat the 1,057 newer upstream commits as
+   unavailable until a GLES decision is made. Selective backports need to be checked case by
+   case and can conflict with the old renderer split.
 2. **Port Tizen to a direct GLES backend in upstream's new `rune-gpu`** (recommended if Tizen is
    to stay on current Rune). Scope: libEGL/libGLES2-3 FFI loaded at runtime, Wayland/EGL surface
    creation and transparent composite alpha, a GLES implementation of the new backend facade,
