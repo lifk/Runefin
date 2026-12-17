@@ -428,6 +428,12 @@ work):
 `Cargo.toml` makes every `cargo build` depend on the network and on our mood. The bump is its own
 commit, with the snapshot diffs, exactly like a normal Rune bump (`AGENTS.md` rule 7).
 
+**Current ceiling (2026-12-17).** Upstream retired `wgpu`/`wgpu-hal`/`naga` for direct
+Metal/DX12/Vulkan/WebGPU backends with no GLES backend, so the fork is pinned to upstream
+`c7fd356877` (the last GLES-capable commit, merged as `ec2f6e8d31`). Latest upstream cannot be
+merged for the Tizen target without a new direct-GLES backend; see
+`docs/research/40-rune-upgrade-and-divergence-2026-12-17.md` before running `upstream-sync.sh`.
+
 **Exit.** When upstream lands the DMA-BUF import (issue #23) or PR #50 becomes a GPU path, delete
 `runefin/player`, repoint `Cargo.toml` at `anomalyco/rune`, and archive the fork. The fork is a
 loan, not an asset.

@@ -171,6 +171,13 @@ display/window pair. The Tizen target uses that existing path rather than a new 
   requiring the platform extension. `runefin_tizen_start` selects `RUNE_GPU_BACKEND=gl` with
   native `std::env::set_var` (a .NET `Environment.SetEnvironmentVariable` does not update the
   native environment); the `tizen` Cargo feature links `rune/gles`.
+- **Rune fork ceiling (2026-12-17).** Upstream Rune retired the vendored `wgpu`/`wgpu-hal`/`naga`
+  stack and moved to direct Metal/DX12/Vulkan/WebGPU backends with no GLES backend. The fork is
+  pinned at upstream `c7fd356877` (the last commit that still carries wgpu + GLES) merged into
+  `clean/2026-12-17` as `ec2f6e8d31`; latest upstream (`ba666bb26b`, 1,057 commits newer at that
+  point) cannot be merged without building a direct GLES backend. See
+  `docs/research/40-rune-upgrade-and-divergence-2026-12-17.md` for the divergence numbers and the
+  options; do not run `scripts/upstream-sync.sh` blindly until that decision is made.
 - **Frames.** `LayerHost::frame()` renders into the surface and reports whether it drew,
   whether animation continues, and the next wake deadline. `runefin_tizen_frame` gates the
   call on input/dirty state, `animating`, the wake deadline and a worker-wake flag, and
@@ -273,7 +280,7 @@ Measured on the S90C (1920×1080, 60 Hz surface, TV GLES):
   `prepare_draw` ~5–15 ms (spikes up to ~58 ms), `submit` ~2–4 ms and encode <1 ms. Removing the
   two-stop Tizen `t_soft_scrim` gradients as an experiment collapsed 49–60 draw calls to ~7–9
   and `present` to ~10–17 ms, but that experiment needs re-measurement with the route log on a
-  known scroll screen and must keep visual scrims. The next leases are: get scrolling frames off
+  known scroll screen and must keep visual scrims. The next levers are: get scrolling frames off
   the general uber-gradient shader (flat fills or a small pinned linear-gradient path), fix
   `ImageFast`'s GLES four-tap fallback, reduce `EmbedDamage::prepare` work for full-frame
   animations, and profile the runtime phases. Embedded `LayerHost` currently does not deliver
