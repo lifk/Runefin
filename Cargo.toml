@@ -61,8 +61,6 @@ debug = 1
 # Rune's vendored crates: its workspace patches these crates to its own copies, and a downstream
 # workspace must list the same patch set at the same fork rev. See the fork's root Cargo.toml.
 [patch.crates-io]
-wgpu = { git = "https://github.com/lifk/rune", rev = "0c394031546cd4a5b2157fea8245876eb06f941b" }
-wgpu-hal = { git = "https://github.com/lifk/rune", rev = "0c394031546cd4a5b2157fea8245876eb06f941b" }
-naga = { git = "https://github.com/lifk/rune", rev = "0c394031546cd4a5b2157fea8245876eb06f941b" }
-winit = { git = "https://github.com/lifk/rune", rev = "0c394031546cd4a5b2157fea8245876eb06f941b" }
-parley_engine = { git = "https://github.com/lifk/rune", rev = "0c394031546cd4a5b2157fea8245876eb06f941b" }
+wgpu = { git = "https://github.com/lifk/rune", rev = "ec2f6e8d31f68ac23cdd49c4e60d1295ac47b5dc" }
+wgpu-hal = { git = "https://github.com/lifk/rune", rev = "ec2f6e8d31f68ac23cdd49c4e60d1295ac47b5dc" }
+naga = { git = "https://github.com/lifk/rune", rev = "ec2f6e8d31f68ac23cdd49c4e60d1295ac47b5dc" }
