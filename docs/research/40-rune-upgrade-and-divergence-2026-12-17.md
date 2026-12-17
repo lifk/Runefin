@@ -137,6 +137,31 @@ footprints. A GLES/EGL backend or a reintroduced wgpu stack would work against t
 is currently only an open design question (#9357), not a planned feature. The issue thread's own
 lean is CPU rendering for GL-only Linux hosts.
 
+## Can a new direct backend run on Tizen? (TV check 2026-12-18)
+
+Checked the S90C/Tizen 9.0.0 filesystem while the TV was powered on (signed-probe executables
+cannot run from `/tmp` under Tizen UEP, so this is a library/ICD inventory):
+
+- **Vulkan loader is present, but there is no Vulkan driver/ICD.** `/usr/lib/libvulkan.so.1.3.268`
+  and `/usr/local/etc/vulkan/implicit_layer.d/VkLayer_window_system_integration.json` (Wayland WSI
+  layer) exist, but `/etc/vulkan/icd.d`, `/usr/share/vulkan/icd.d` and
+  `/usr/local/etc/vulkan/icd.d` are empty, no `*icd*.json` exists, and `/usr/lib/driver` contains
+  only the Mali `libmali.so` EGL/GLES driver (no `vk_*` symbols). The loader runs but cannot
+  enumerate a Vulkan physical device on this TV as shipped. If Samsung/Tizen later exposes a Mali
+  Vulkan ICD, upstream's direct Vulkan backend would become the clean way to rejoin upstream.
+- **Other new backends do not apply:** direct Metal is Apple-only, direct DX12 is Windows-only,
+  direct WebGPU is `wasm32`-browser only, and direct Noop draws nothing (it is the GPU-free test /
+  CPU-fallback companion).
+- **`CpuPainter` is the only new path that could technically draw on a GLES-only Linux/Tizen
+  surface, but it is not a 60 fps TV renderer:** it would need a CPU shared-memory presentation
+  path wired into the Evas Wayland surface, and software rasterization of 1080p UI + scroll at
+  our instance count is far over the 16.7 ms budget on the TV's ARM cores (and upstream's own
+  1280×800 CPU-painter measurements are 54–172 ms on a desktop Xeon). Treat it as an emergency
+  fallback, not a Tizen renderer.
+- **Conclusion:** no upstream new backend currently covers Tizen; a direct first-party GLES/EGL
+  backend (or staying on the fork's wgpu-GLES stack) is required. The Vulkan loader/WSI layer is
+  an interesting forward path to monitor if a TV-side Vulkan ICD appears.
+
 **Implication for Runefin:** assume the Tizen target needs a **permanent fork** (or a separately
 maintained first-party GLES backend) rather than a temporary patch that will land upstream. Keep
 `clean/2026-12-17` / `runefin/player` as the Tizen baseline; treat further upstream upgrades as a
