@@ -15,6 +15,12 @@ use crate::net::ImageSource;
 pub const PLACEHOLDER_WIDTH: u32 = 27;
 pub const PLACEHOLDER_HEIGHT: u32 = 17;
 
+/// One fetched image and its small blurred reveal wash, when the caller wants it.
+pub struct LoadedImage {
+    pub bytes: Vec<u8>,
+    pub placeholder: Option<Vec<u8>>,
+}
+
 /// The cache key for one image. The tag is what makes the server's bytes immutable, so a tag
 /// change is a new file and a missing tag is not cached under the old one.
 pub fn key(server_url: &str, item_id: &str, kind: &str, tag: Option<&str>, width: u32) -> String {
@@ -43,6 +49,14 @@ pub fn cache_path(key: &str) -> Option<PathBuf> {
     Some(cache_dir()?.join(format!("{key}.img")))
 }
 
+/// The cached 27×17 RGBA reveal wash beside the full image (`<key>.ph`). Kept small so a later
+/// launch can draw the wash without decoding the full JPEG on a worker.
+fn placeholder_cache_path(key: &str) -> Option<PathBuf> {
+    Some(cache_dir()?.join(format!("{key}.ph")))
+}
+
+const PLACEHOLDER_BYTES: usize = (PLACEHOLDER_WIDTH * PLACEHOLDER_HEIGHT * 4) as usize;
+
 /// Remove every cached poster. Runs on the image worker, never the UI thread.
 pub fn clear_cache() -> Result<usize, String> {
     let Some(dir) = cache_dir() else {
@@ -55,12 +69,14 @@ pub fn clear_cache() -> Result<usize, String> {
     };
     let mut removed = 0;
     for entry in entries.flatten() {
-        if entry
-            .path()
-            .extension()
-            .is_some_and(|extension| extension == "img")
-            && std::fs::remove_file(entry.path()).is_ok()
+        let path = entry.path();
+        let extension = path.extension();
+        if extension.is_some_and(|extension| extension == "ph") {
+            let _ = std::fs::remove_file(path);
+        } else if extension.is_some_and(|extension| extension == "img")
+            && std::fs::remove_file(&path).is_ok()
         {
+            let _ = std::fs::remove_file(path.with_extension("ph"));
             removed += 1;
         }
     }
@@ -107,32 +123,83 @@ pub fn valid_image(bytes: &[u8], full: bool) -> bool {
     }
 }
 
+/// Whether cached bytes are complete enough to hand to Rune's decoder without a second full
+/// decode on the worker. Only cache entries written after a successful validation are trusted
+/// with the header check; the end marker catches a truncated file (the old failure mode) at
+/// constant cost.
+fn valid_cached_image(bytes: &[u8]) -> bool {
+    let complete = if bytes.starts_with(&[0xFF, 0xD8]) {
+        bytes.ends_with(&[0xFF, 0xD9])
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        bytes.len() >= 12
+            && bytes[bytes.len() - 12..]
+                == [0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82]
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        bytes.ends_with(&[0x3B])
+    } else {
+        true
+    };
+    complete && valid_image(bytes, false)
+}
+
+fn read_cached_placeholder(key: &str) -> Option<Vec<u8>> {
+    let path = placeholder_cache_path(key)?;
+    let bytes = std::fs::read(path).ok()?;
+    (bytes.len() == PLACEHOLDER_BYTES).then_some(bytes)
+}
+
+fn write_cached_placeholder(key: &str, bytes: &[u8]) {
+    if bytes.len() != PLACEHOLDER_BYTES {
+        return;
+    }
+    let Some(path) = placeholder_cache_path(key) else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, bytes);
+}
+
+fn remove_cached_image(key: &str) {
+    if let Some(path) = cache_path(key) {
+        let _ = std::fs::remove_file(path);
+    }
+    if let Some(path) = placeholder_cache_path(key) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// Disk first, then the source. The caller runs this on the image worker; nothing here blocks
 /// the UI thread. Jellyfin images use the session client; TMDB posters are public.
 ///
-/// A cached or served body is only accepted when it is a decodable image. A 200 with an HTML
-/// error page or a truncated JPEG used to be written to disk and handed to Rune forever: every
-/// later visit read the same bad bytes and the card kept its letter until the cache was
-/// cleared. A bad disk entry is now deleted and fetched again; a bad first URL falls through to
-/// its fallback (Primary -> Backdrop).
+/// A cached entry is handed straight to Rune when its header and end marker look complete;
+/// only a freshly fetched image is fully decoded (once, into the reveal wash). That removes the
+/// two full JPEG decodes per cached poster the workers used to do every launch. Returned bytes
+/// are decoded by Rune's own cache, which already retries a broken image.
 pub fn load_or_fetch(
     source: &ImageSource,
     url: &str,
     fallback: Option<&str>,
     key: &str,
-    full_check: bool,
-) -> Result<Vec<u8>, String> {
+    want_placeholder: bool,
+) -> Result<LoadedImage, String> {
     let path = cache_path(key);
     if let Some(path) = &path
         && let Ok(bytes) = std::fs::read(path)
         && !bytes.is_empty()
     {
-        if valid_image(&bytes, full_check) {
-            return Ok(bytes);
+        if valid_cached_image(&bytes) {
+            let placeholder = if want_placeholder {
+                read_cached_placeholder(key)
+            } else {
+                None
+            };
+            return Ok(LoadedImage { bytes, placeholder });
         }
-        let _ = std::fs::remove_file(path);
+        remove_cached_image(key);
     }
-    let fetch = |url: &str| -> Result<Vec<u8>, String> {
+    let fetch = |url: &str| -> Result<(Vec<u8>, Option<Vec<u8>>), String> {
         let bytes = match source {
             ImageSource::Jellyfin(client) => client.fetch_bytes(url).map_err(|e| e.user_message()),
             ImageSource::Public => seerr_api::fetch_image(url),
@@ -140,13 +207,20 @@ pub fn load_or_fetch(
         if bytes.is_empty() {
             return Err("the server returned an empty image".into());
         }
-        if !valid_image(&bytes, full_check) {
-            return Err("the server returned something that is not a decodable image".into());
+        if want_placeholder {
+            // One full decode validates the bytes and builds the tiny wash together.
+            let small = placeholder(&bytes).map_err(|_| {
+                "the server returned something that is not a decodable image".to_string()
+            })?;
+            Ok((bytes, Some(small)))
+        } else if !valid_image(&bytes, false) {
+            Err("the server returned something that is not a decodable image".into())
+        } else {
+            Ok((bytes, None))
         }
-        Ok(bytes)
     };
-    let bytes = match fetch(url) {
-        Ok(bytes) => Ok(bytes),
+    let (bytes, placeholder) = match fetch(url) {
+        Ok(loaded) => Ok(loaded),
         Err(first) => match fallback {
             Some(fallback) => fetch(fallback).map_err(|_| first),
             None => Err(first),
@@ -158,11 +232,14 @@ pub fn load_or_fetch(
         }
         // A failed cache write is not worth failing the image for; it will be fetched next time.
         let _ = std::fs::write(&path, &bytes);
+        if let Some(small) = placeholder.as_deref() {
+            write_cached_placeholder(key, small);
+        }
         if let Some(dir) = cache_dir() {
             trim_cache(&dir, CACHE_MAX_ENTRIES, CACHE_MAX_BYTES);
         }
     }
-    Ok(bytes)
+    Ok(LoadedImage { bytes, placeholder })
 }
 
 /// The disk cache's ceiling. Entries keep the listing cheap; bytes keep a few trickplay sprites
@@ -199,7 +276,9 @@ fn trim_cache(dir: &Path, max_entries: usize, max_bytes: u64) {
         if over_entries == 0 && total <= max_bytes {
             break;
         }
-        if std::fs::remove_file(path).is_ok() {
+        let placeholder = path.with_extension("ph");
+        if std::fs::remove_file(&path).is_ok() {
+            let _ = std::fs::remove_file(placeholder);
             total = total.saturating_sub(bytes);
             over_entries = over_entries.saturating_sub(1);
         }
@@ -332,5 +411,39 @@ mod tests {
             "{}",
             path.display()
         );
+    }
+
+    #[test]
+    fn cached_image_validation_rejects_truncated_files_without_decoding() {
+        use ::image::ImageEncoder;
+        let image = ::image::RgbaImage::from_pixel(12, 18, ::image::Rgba([1, 2, 3, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        image
+            .write_to(&mut png, ::image::ImageFormat::Png)
+            .expect("encode png");
+        assert!(valid_cached_image(png.get_ref()));
+        let truncated = &png.get_ref()[..png.get_ref().len() / 2];
+        assert!(!valid_cached_image(truncated));
+
+        let mut rgb = vec![0u8; 16 * 16 * 3];
+        rgb.fill(120);
+        let mut jpeg = Vec::new();
+        ::image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .write_image(&rgb, 16, 16, ::image::ExtendedColorType::Rgb8)
+            .expect("encode jpeg");
+        assert!(valid_cached_image(&jpeg));
+        let truncated = &jpeg[..jpeg.len() - 2];
+        assert!(!valid_cached_image(truncated));
+    }
+
+    #[test]
+    fn the_reveal_wash_is_stored_as_tiny_rgba() {
+        let image = ::image::RgbaImage::from_pixel(60, 90, ::image::Rgba([20, 40, 80, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        image
+            .write_to(&mut png, ::image::ImageFormat::Png)
+            .expect("encode png");
+        let wash = placeholder(png.get_ref()).expect("decode wash");
+        assert_eq!(wash.len(), PLACEHOLDER_BYTES);
     }
 }

@@ -2,7 +2,7 @@
 //! A pin replaces the combined rail, so nothing repeats and only pinned libraries are queried.
 
 use crate::theme::FocusVisual;
-use crate::theme::{self, type_};
+use crate::theme::{self, TvPaint, type_};
 use rune::{Color, El, col, el, row, text};
 
 use crate::state::State;
@@ -90,7 +90,7 @@ pub(super) fn home_rails_sheet(s: &State) -> El {
         .radius(14.0)
         .fill(t.card)
         .outline(1.0, 0.0, Color::WHITE.alpha(0.12))
-        .shadow(8.0, 28.0, Color::BLACK.alpha(0.48))
+        .t_shadow(8.0, 28.0, Color::BLACK.alpha(0.48))
         .child(
             row().w_full().items_center().gap(10.0)
                 .child(

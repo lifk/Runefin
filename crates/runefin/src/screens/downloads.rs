@@ -7,7 +7,7 @@ use rune::tok;
 
 use crate::downloads::{self, Entry, State as EntryState};
 use crate::theme::FocusVisual;
-use crate::theme::{self, type_};
+use crate::theme::{self, TvPaint, type_};
 use rune::{El, ScrollSpec, SurfaceFit, col, el, row, text};
 
 use crate::state::State;
@@ -317,7 +317,7 @@ fn thumb(s: &State, entry: &Entry, t: &tok::Theme) -> El {
         .radius(6.0)
         .clip_rounded(6.0)
         .fill(top)
-        .linear_gradient(std::f32::consts::PI, [(0.0, top), (1.0, bottom)])
+        .t_linear_gradient(std::f32::consts::PI, [(0.0, top), (1.0, bottom)])
         .center()
         .child(
             text(super::initial(&entry.item.name))

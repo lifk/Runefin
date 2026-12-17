@@ -4,7 +4,7 @@ use rune::tok;
 
 use crate::theme::FocusVisual;
 use crate::theme::SurfaceStyle;
-use crate::theme::{self, type_};
+use crate::theme::{self, TvPaint, type_};
 use rune::{Color, El, col, el, icon, row, text, text_input};
 
 use crate::state::State;
@@ -319,7 +319,7 @@ pub(super) fn settings_screen(s: &State) -> El {
                         t.card_border
                     },
                 )
-                .box_shadow(rune::Shadow {
+                .t_box_shadow(rune::Shadow {
                     y: 0.0,
                     blur: 0.0,
                     spread: if s.settings_query.focused { 3.0 } else { 0.0 },
@@ -359,7 +359,7 @@ pub(super) fn settings_screen(s: &State) -> El {
         .surface_sheen()
         .radius(12.0)
         .outline(1.0, 0.0, t.card_border)
-        .box_shadow(rune::Shadow {
+        .t_box_shadow(rune::Shadow {
             y: 1.0,
             blur: 0.0,
             spread: 0.0,
@@ -367,8 +367,8 @@ pub(super) fn settings_screen(s: &State) -> El {
             inset: true,
             ..rune::Shadow::default()
         })
-        .shadow(1.0, 2.0, t.shadow)
-        .shadow(6.0, 18.0, t.shadow_soft);
+        .t_shadow(1.0, 2.0, t.shadow)
+        .t_shadow(6.0, 18.0, t.shadow_soft);
     // Subtitle and audio rows are a separate surface: they are about the mix, not what the
     // player does between episodes.
     let mut listening = col()
@@ -379,7 +379,7 @@ pub(super) fn settings_screen(s: &State) -> El {
         .surface_sheen()
         .radius(12.0)
         .outline(1.0, 0.0, t.card_border)
-        .box_shadow(rune::Shadow {
+        .t_box_shadow(rune::Shadow {
             y: 1.0,
             blur: 0.0,
             spread: 0.0,
@@ -387,8 +387,8 @@ pub(super) fn settings_screen(s: &State) -> El {
             inset: true,
             ..rune::Shadow::default()
         })
-        .shadow(1.0, 2.0, t.shadow)
-        .shadow(6.0, 18.0, t.shadow_soft);
+        .t_shadow(1.0, 2.0, t.shadow)
+        .t_shadow(6.0, 18.0, t.shadow_soft);
     let mut appearance = col()
         .w_full()
         .padding(18.0)
@@ -397,7 +397,7 @@ pub(super) fn settings_screen(s: &State) -> El {
         .surface_sheen()
         .radius(12.0)
         .outline(1.0, 0.0, t.card_border)
-        .box_shadow(rune::Shadow {
+        .t_box_shadow(rune::Shadow {
             y: 1.0,
             blur: 0.0,
             spread: 0.0,
@@ -405,8 +405,8 @@ pub(super) fn settings_screen(s: &State) -> El {
             inset: true,
             ..rune::Shadow::default()
         })
-        .shadow(1.0, 2.0, t.shadow)
-        .shadow(6.0, 18.0, t.shadow_soft);
+        .t_shadow(1.0, 2.0, t.shadow)
+        .t_shadow(6.0, 18.0, t.shadow_soft);
     for (key, label, value, action) in [
         (
             "setting-ui-mode",
@@ -646,7 +646,7 @@ pub(super) fn settings_screen(s: &State) -> El {
                     .size(if big { 28.0 } else { 18.0 }, if big { 28.0 } else { 18.0 })
                     .radius(if big { 14.0 } else { 9.0 })
                     .fill(t.knob)
-                    .shadow(0.0, 2.0, t.shadow),
+                    .t_shadow(0.0, 2.0, t.shadow),
                 )
                 .on_press(action)
         } else {
@@ -891,7 +891,7 @@ pub(super) fn settings_screen(s: &State) -> El {
         .surface_sheen()
         .radius(12.0)
         .outline(1.0, 0.0, t.card_border)
-        .box_shadow(rune::Shadow {
+        .t_box_shadow(rune::Shadow {
             y: 1.0,
             blur: 0.0,
             spread: 0.0,
@@ -899,8 +899,8 @@ pub(super) fn settings_screen(s: &State) -> El {
             inset: true,
             ..rune::Shadow::default()
         })
-        .shadow(1.0, 2.0, t.shadow)
-        .shadow(6.0, 18.0, t.shadow_soft);
+        .t_shadow(1.0, 2.0, t.shadow)
+        .t_shadow(6.0, 18.0, t.shadow_soft);
     for action in crate::shortcuts::Action::ALL {
         let waiting = s.rebinding == Some(action);
         let binding = crate::shortcuts::display(s.key_bindings.get(action));
@@ -1038,7 +1038,7 @@ pub(super) fn settings_screen(s: &State) -> El {
         .surface_sheen()
         .radius(12.0)
         .outline(1.0, 0.0, t.card_border)
-        .box_shadow(rune::Shadow {
+        .t_box_shadow(rune::Shadow {
             y: 1.0,
             blur: 0.0,
             spread: 0.0,
@@ -1046,8 +1046,8 @@ pub(super) fn settings_screen(s: &State) -> El {
             inset: true,
             ..rune::Shadow::default()
         })
-        .shadow(1.0, 2.0, t.shadow)
-        .shadow(6.0, 18.0, t.shadow_soft)
+        .t_shadow(1.0, 2.0, t.shadow)
+        .t_shadow(6.0, 18.0, t.shadow_soft)
         .child(
             row()
                 .w_full()
@@ -1205,7 +1205,7 @@ pub(super) fn settings_screen(s: &State) -> El {
             .surface_sheen()
             .radius(12.0)
             .outline(1.0, 0.0, t.card_border)
-            .box_shadow(rune::Shadow {
+            .t_box_shadow(rune::Shadow {
                 y: 1.0,
                 blur: 0.0,
                 spread: 0.0,
@@ -1213,8 +1213,8 @@ pub(super) fn settings_screen(s: &State) -> El {
                 inset: true,
                 ..rune::Shadow::default()
             })
-            .shadow(1.0, 2.0, t.shadow)
-            .shadow(6.0, 18.0, t.shadow_soft)
+            .t_shadow(1.0, 2.0, t.shadow)
+            .t_shadow(6.0, 18.0, t.shadow_soft)
             .child(
                 text(status)
                     .key("setting-seerr-status")
@@ -1309,9 +1309,9 @@ pub(super) fn settings_screen(s: &State) -> El {
                             .radius(8.0)
                             .center()
                             .fill(crate::theme::accent())
-                            .gradient(Color::WHITE.alpha(0.18), Color::TRANSPARENT)
-                            .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-                            .shadow(4.0, 12.0, crate::theme::accent().alpha(0.35))
+                            .t_gradient(Color::WHITE.alpha(0.18), Color::TRANSPARENT)
+                            .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
+                            .t_shadow(4.0, 12.0, crate::theme::accent().alpha(0.35))
                             .hover(t.hover)
                             .motion(crate::theme::motion::CONTROL)
                             .focusable(true)
@@ -1383,7 +1383,7 @@ pub(super) fn settings_screen(s: &State) -> El {
         .surface_sheen()
         .radius(12.0)
         .outline(1.0, 0.0, t.card_border)
-        .box_shadow(rune::Shadow {
+        .t_box_shadow(rune::Shadow {
             y: 1.0,
             blur: 0.0,
             spread: 0.0,
@@ -1391,8 +1391,8 @@ pub(super) fn settings_screen(s: &State) -> El {
             inset: true,
             ..rune::Shadow::default()
         })
-        .shadow(1.0, 2.0, t.shadow)
-        .shadow(6.0, 18.0, t.shadow_soft)
+        .t_shadow(1.0, 2.0, t.shadow)
+        .t_shadow(6.0, 18.0, t.shadow_soft)
         .child(
             text("Posters are cached under ~/.cache/runefin/images.")
                 .font(type_::meta())
@@ -1453,7 +1453,7 @@ pub(super) fn settings_screen(s: &State) -> El {
         .surface_sheen()
         .radius(12.0)
         .outline(1.0, 0.0, t.card_border)
-        .box_shadow(rune::Shadow {
+        .t_box_shadow(rune::Shadow {
             y: 1.0,
             blur: 0.0,
             spread: 0.0,
@@ -1461,8 +1461,8 @@ pub(super) fn settings_screen(s: &State) -> El {
             inset: true,
             ..rune::Shadow::default()
         })
-        .shadow(1.0, 2.0, t.shadow)
-        .shadow(6.0, 18.0, t.shadow_soft)
+        .t_shadow(1.0, 2.0, t.shadow)
+        .t_shadow(6.0, 18.0, t.shadow_soft)
         .child(
             text(if cfg!(target_arch = "wasm32") {
                 "Downloads are copied into this browser's private storage, so they play without the server."
@@ -1613,7 +1613,7 @@ pub(super) fn settings_screen(s: &State) -> El {
                 .surface_sheen()
                 .radius(12.0)
                 .outline(1.0, 0.0, t.card_border)
-                .box_shadow(rune::Shadow {
+                .t_box_shadow(rune::Shadow {
                     y: 1.0,
                     blur: 0.0,
                     spread: 0.0,
@@ -1621,8 +1621,8 @@ pub(super) fn settings_screen(s: &State) -> El {
                     inset: true,
                     ..rune::Shadow::default()
                 })
-                .shadow(1.0, 2.0, t.shadow)
-                .shadow(6.0, 18.0, t.shadow_soft)
+                .t_shadow(1.0, 2.0, t.shadow)
+                .t_shadow(6.0, 18.0, t.shadow_soft)
                 .child(
                     text(format!(
                         "{} session(s) · {} min watched on this device",
@@ -1656,7 +1656,7 @@ pub(super) fn settings_screen(s: &State) -> El {
                         .center()
                         .fill(t.bg)
                         .surface_sheen()
-                        .shadow(1.0, 2.0, t.shadow)
+                        .t_shadow(1.0, 2.0, t.shadow)
                         .hover(t.hover)
                         .motion(crate::theme::motion::CONTROL)
                         .focusable(true)
@@ -1679,7 +1679,7 @@ pub(super) fn settings_screen(s: &State) -> El {
                         .center()
                         .fill(t.bg)
                         .surface_sheen()
-                        .shadow(1.0, 2.0, t.shadow)
+                        .t_shadow(1.0, 2.0, t.shadow)
                         .hover(t.hover)
                         .motion(crate::theme::motion::CONTROL)
                         .focusable(true)
@@ -1810,8 +1810,8 @@ pub(super) fn settings_screen(s: &State) -> El {
                 .inset_edge()
                 .radius(12.0)
                 .outline(1.0, 0.0, t.card_border)
-                .shadow(1.0, 2.0, t.shadow)
-                .shadow(6.0, 18.0, t.shadow_soft);
+                .t_shadow(1.0, 2.0, t.shadow)
+                .t_shadow(6.0, 18.0, t.shadow_soft);
             for (key, label, value) in [
                 ("setting-server", "Server", s.config.server_url.clone()),
                 ("setting-user", "Signed in as", s.config.user_name.clone()),

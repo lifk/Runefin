@@ -265,3 +265,32 @@ Initial AVPlay plumbing is in place while the TV is offline:
 1. Visually confirm the Runefin connect screen on the S90C, then exercise Home, detail, library,
    D-pad/Back and 60 fps checks in `docs/design-tizen-native.md` §4.3–4.5.
 2. Validate the Phase 2 AVPlay wiring on the S90C and add image-subtitle/track support.
+
+
+## Follow-up 2026-12-17: AVPlay compositing, scroll redraws and image cache
+
+- **Visible AVPlay video.** Rune's GLES adapter only advertised `Opaque` composite alpha even
+  when the chosen EGL config had an alpha channel, so the Tizen host fell back to an opaque
+  surface covering AVPlay's plane. Fork `8b1f57f99` reports `PreMultiplied` when `ALPHA_SIZE > 0`;
+  with the shell's `window.Alpha = true` and the in-app ROI reported in physical pixels, AVPlay
+  video is visible behind the OSD. AVPlay setup returns `rc=0` for `set_display(DST_ROI)`,
+  `prepare_async`, `start`, and `set_display_roi_area` at `0,0 1920x1080`.
+- **Full-screen redraw cost.** Detail-page spring scroll frames took 150–350 ms (present blocked
+  on GPU work). Rune's GLES backend has no sRGB view-format alias, so opaque images used a
+  four-tap linear-decode/re-encode shader path. Fork `fb3445209` adds an opt-in runtime WGSL
+  single-tap sRGB image path (`RUNE_GL_SRGB_IMAGE_FAST=1`) without changing checked-in shaders
+  or their DXBC/SPIR-V hashes. Fork `0c3940315` adds opt-in hot pinned pipelines
+  (`RUNE_GL_HOT_PIPELINES=1`: `ImageFast`, `RectOpaque`, `RectFast` only) to keep fills on the
+  specialized pipelines while bounding shader compile time. The Tizen theme also drops box
+  shadows, sheen/radial gradients and multi-stop scrim gradients, using flat scrim fills instead
+  (`TvPaint::t_scrim`), and only draws placeholder washes during the 120 ms reveal fade. On the
+  same three-Down scroll sequence detail-page frames measured ~65–115 ms (down from 150–350 ms),
+  static frames ~18–22 ms. There is one ~1 s background-pipeline compile frame on startup; the
+  remaining scroll cost is still full-screen fill on the GLES uber shader rather than background
+  blur or text shadows.
+- **Startup artwork.** Native image workers were validating every cached poster by a full decode
+  and then decoding it again for the 27×17 wash: four workers spent ~9 s CPU each at launch.
+  Cache hits now use a constant-cost header + JPEG/PNG/GIF end-marker check and read a cached
+  `<key>.ph` wash beside the image; only a fresh fetch decodes once to validate and build the
+  wash. On the S90C the four workers are idle after the first cached load instead of burning
+  ~36 s CPU, and cached artwork no longer waits on that worker burst.

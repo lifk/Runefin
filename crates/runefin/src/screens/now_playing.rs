@@ -4,7 +4,7 @@
 use rune::tok;
 
 use crate::theme::FocusVisual;
-use crate::theme::{self, type_};
+use crate::theme::{self, TvPaint, type_};
 use rune::{El, SurfaceFit, col, el, row, text};
 
 use crate::detail;
@@ -18,7 +18,7 @@ pub(super) fn now_playing(s: &State) -> El {
         el().absolute(0.0, 0.0)
             .w_full()
             .h_full()
-            .gradient(t.card, t.bg),
+            .t_gradient(t.card, t.bg),
     );
     let content = col()
         .key("now-playing-content")

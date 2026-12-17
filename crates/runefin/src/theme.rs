@@ -288,11 +288,11 @@ pub trait SurfaceStyle {
 
 impl SurfaceStyle for El {
     fn surface_sheen(self) -> El {
-        self.gradient(Color::WHITE.alpha(0.035), Color::TRANSPARENT)
+        self.t_gradient(Color::WHITE.alpha(0.035), Color::TRANSPARENT)
     }
 
     fn inset_edge(self) -> El {
-        self.box_shadow(Shadow {
+        self.t_box_shadow(Shadow {
             y: 1.0,
             blur: 0.0,
             spread: 0.0,
@@ -300,6 +300,106 @@ impl SurfaceStyle for El {
             inset: true,
             ..Shadow::default()
         })
+    }
+}
+
+/// Expensive paint effects. On Tizen's GLES stack box shadows and multi-stop gradients are
+/// fill-rate bound, so the TV target keeps the flat fill, border and tint but skips the extra
+/// layers; desktop and web keep the exact Rune effects.
+pub trait TvPaint: Sized {
+    fn t_shadow(self, y: f32, blur: f32, color: Color) -> El;
+    fn t_box_shadow(self, shadow: Shadow) -> El;
+    fn t_gradient(self, top: Color, bottom: Color) -> El;
+    fn t_linear_gradient(self, angle: f32, stops: impl AsRef<[(f32, Color)]>) -> El;
+    fn t_radial_gradient(
+        self,
+        center: [f32; 2],
+        radius: impl Into<rune::RadialRadius>,
+        stops: impl AsRef<[(f32, Color)]>,
+    ) -> El;
+    fn t_scrim(self, angle: f32, stops: impl AsRef<[(f32, Color)]>) -> El;
+    fn t_soft_scrim(self, angle: f32, stops: impl AsRef<[(f32, Color)]>) -> El;
+}
+
+impl TvPaint for El {
+    fn t_shadow(self, y: f32, blur: f32, color: Color) -> El {
+        if cfg!(feature = "tizen") {
+            let _ = (y, blur, color);
+            self
+        } else {
+            self.shadow(y, blur, color)
+        }
+    }
+
+    fn t_box_shadow(self, shadow: Shadow) -> El {
+        if cfg!(feature = "tizen") {
+            let _ = shadow;
+            self
+        } else {
+            self.box_shadow(shadow)
+        }
+    }
+
+    fn t_gradient(self, top: Color, bottom: Color) -> El {
+        if cfg!(feature = "tizen") {
+            let _ = (top, bottom);
+            self
+        } else {
+            self.gradient(top, bottom)
+        }
+    }
+
+    fn t_linear_gradient(self, angle: f32, stops: impl AsRef<[(f32, Color)]>) -> El {
+        if cfg!(feature = "tizen") {
+            let stops = stops.as_ref();
+            if let Some((_, first)) = stops.first()
+                && first.a >= 0.999
+            {
+                return self.fill(*first);
+            }
+            return self;
+        }
+        self.linear_gradient(angle, stops)
+    }
+
+    fn t_radial_gradient(
+        self,
+        center: [f32; 2],
+        radius: impl Into<rune::RadialRadius>,
+        stops: impl AsRef<[(f32, Color)]>,
+    ) -> El {
+        if cfg!(feature = "tizen") {
+            let _ = (center, radius, stops);
+            self
+        } else {
+            self.radial_gradient(center, radius, stops)
+        }
+    }
+
+    fn t_scrim(self, angle: f32, stops: impl AsRef<[(f32, Color)]>) -> El {
+        if cfg!(feature = "tizen") {
+            let stops = stops.as_ref();
+            if let Some((_, strongest)) = stops.iter().max_by(|a, b| a.1.a.total_cmp(&b.1.a)) {
+                let mut flat = *strongest;
+                flat.a *= 0.62;
+                return self.fill(flat);
+            }
+            self
+        } else {
+            self.linear_gradient(angle, stops)
+        }
+    }
+
+    fn t_soft_scrim(self, angle: f32, stops: impl AsRef<[(f32, Color)]>) -> El {
+        if cfg!(feature = "tizen") {
+            let stops = stops.as_ref();
+            if stops.len() > 2
+                && let (Some(first), Some(last)) = (stops.first(), stops.last())
+            {
+                return self.linear_gradient(angle, [*first, *last]);
+            }
+        }
+        self.linear_gradient(angle, stops)
     }
 }
 
@@ -322,7 +422,7 @@ pub fn focus_glow(rect: [f32; 4]) -> El {
         .motion(motion::HOVER)
         .no_focus_ring();
     if !is_light() {
-        glow = glow.box_shadow(Shadow {
+        glow = glow.t_box_shadow(Shadow {
             y: 0.0,
             blur: 18.0,
             spread: 0.0,
@@ -566,6 +666,8 @@ pub mod dialog {
 pub mod elevation {
     use rune::{Color, El, Shadow};
 
+    use super::TvPaint;
+
     use super::Theme;
 
     /// Contact, mid and ambient layers, plus a 1 px inset top edge: a panel keeps an edge on a
@@ -609,7 +711,7 @@ pub mod elevation {
     /// resizes keeps its depth while it moves.
     pub fn floating(mut el: El) -> El {
         for shadow in floating_layers() {
-            el = el.box_shadow(shadow);
+            el = el.t_box_shadow(shadow);
         }
         el
     }
@@ -632,7 +734,7 @@ pub mod elevation {
             .fill(fill)
             // A sheen from the top edge reads as glass even when the frame behind is dark;
             // without it the tint on a night scene looks like an opaque panel.
-            .gradient(Color::WHITE.alpha(0.06), Color::TRANSPARENT)
+            .t_gradient(Color::WHITE.alpha(0.06), Color::TRANSPARENT)
             .outline(1.0, 0.0, Color::WHITE.alpha(0.12));
         floating(el)
     }
@@ -657,7 +759,7 @@ pub mod elevation {
             el.backdrop_blur(12.0)
         };
         el.fill(base)
-            .gradient(Color::WHITE.alpha(0.05), Color::TRANSPARENT)
+            .t_gradient(Color::WHITE.alpha(0.05), Color::TRANSPARENT)
             .outline(1.0, 0.0, border)
     }
 }
@@ -799,7 +901,7 @@ pub fn hero_play_button(key: &str, label: &str, t: &Theme) -> El {
         .radius(8.0)
         .center()
         .fill(t.text)
-        .shadow(0.0, 6.0, Color::BLACK.alpha(0.35))
+        .t_shadow(0.0, 6.0, Color::BLACK.alpha(0.35))
         .hover(t.hover)
         .motion(motion::CONTROL)
         .focusable(true)

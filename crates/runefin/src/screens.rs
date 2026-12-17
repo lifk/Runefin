@@ -6,7 +6,7 @@ use rune::tok;
 
 use crate::theme::FocusVisual;
 use crate::theme::SurfaceStyle;
-use crate::theme::{self, type_};
+use crate::theme::{self, TvPaint, type_};
 use rune::{
     Color, Cx, El, GrowthSpec, Icon, ScrollSpec, SurfaceFit, TextEdit, TextStyle, col, el, icon,
     row, text, text_input,
@@ -222,10 +222,10 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
                         .motion(theme::motion::TOAST)
                         .backdrop_blur(14.0)
                         .fill(theme::colors().card.alpha(0.68))
-                        .gradient(Color::WHITE.alpha(0.06), Color::TRANSPARENT)
+                        .t_gradient(Color::WHITE.alpha(0.06), Color::TRANSPARENT)
                         .outline(1.0, 0.0, Color::WHITE.alpha(0.10))
-                        .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-                        .shadow(4.0, 14.0, Color::BLACK.alpha(0.28))
+                        .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
+                        .t_shadow(4.0, 14.0, Color::BLACK.alpha(0.28))
                         .child(
                             text(message.clone())
                                 .font(type_::label())
@@ -302,7 +302,7 @@ fn mini_player(s: &State) -> El {
         .fill(t.card)
         .inset_edge()
         .outline(1.0, 0.0, t.card_border)
-        .shadow(0.0, 18.0, t.shadow_soft)
+        .t_shadow(0.0, 18.0, t.shadow_soft)
         .child(
             el().key("mini-player-thumb")
                 .role("button")
@@ -626,9 +626,9 @@ fn connect(s: &State) -> El {
         .h(38.0)
         .radius(10.0)
         .fill(crate::theme::accent())
-        .gradient(Color::WHITE.alpha(0.18), Color::TRANSPARENT)
-        .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-        .shadow(4.0, 12.0, crate::theme::accent().alpha(0.35))
+        .t_gradient(Color::WHITE.alpha(0.18), Color::TRANSPARENT)
+        .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
+        .t_shadow(4.0, 12.0, crate::theme::accent().alpha(0.35))
         .hover(t.hover)
         .motion(crate::theme::motion::CONTROL)
         .center()
@@ -739,7 +739,7 @@ fn connect(s: &State) -> El {
                 .absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
-                .radial_gradient(
+                .t_radial_gradient(
                     [0.5, 0.22],
                     430.0,
                     [
@@ -929,7 +929,7 @@ fn field(
         .center_y()
         .fill(t.card)
         .outline(if focused { 1.5 } else { 0.0 }, 0.0, crate::theme::accent())
-        .box_shadow(rune::Shadow {
+        .t_box_shadow(rune::Shadow {
             y: 0.0,
             blur: 0.0,
             spread: if focused { 3.0 } else { 0.0 },
@@ -1394,7 +1394,7 @@ fn content(s: &State, t: &tok::Theme) -> El {
         .absolute(0.0, 0.0)
         .w_full()
         .h(340.0)
-        .linear_gradient(
+        .t_soft_scrim(
             std::f32::consts::PI,
             [
                 (0.0, t.card.alpha(0.55)),
@@ -1438,7 +1438,7 @@ fn ambient(s: &State, t: &tok::Theme) -> El {
                 .opacity(0.30)
                 .child(layers),
         )
-        .child(el().absolute(0.0, 0.0).w_full().h_full().linear_gradient(
+        .child(el().absolute(0.0, 0.0).w_full().h_full().t_scrim(
             std::f32::consts::PI,
             [
                 (0.0, t.bg.alpha(0.40)),
@@ -1509,7 +1509,7 @@ fn home_hero(s: &State, t: &tok::Theme) -> Option<El> {
                     .opacity(0.92)
                     .child(image),
             )
-            .child(el().absolute(0.0, 0.0).w_full().h_full().linear_gradient(
+            .child(el().absolute(0.0, 0.0).w_full().h_full().t_scrim(
                 std::f32::consts::FRAC_PI_2,
                 [
                     (0.0, t.bg.alpha(0.98)),
@@ -1518,7 +1518,7 @@ fn home_hero(s: &State, t: &tok::Theme) -> Option<El> {
                     (1.0, Color::TRANSPARENT),
                 ],
             ))
-            .child(el().absolute(0.0, 0.0).w_full().h_full().linear_gradient(
+            .child(el().absolute(0.0, 0.0).w_full().h_full().t_scrim(
                 std::f32::consts::PI,
                 [
                     (0.0, Color::TRANSPARENT),
@@ -1881,10 +1881,10 @@ fn on_now_rail(s: &State, t: &tok::Theme) -> El {
             .gap(5.0)
             .radius(10.0)
             .fill(t.card)
-            .gradient(Color::WHITE.alpha(0.045), Color::TRANSPARENT)
+            .t_gradient(Color::WHITE.alpha(0.045), Color::TRANSPARENT)
             .outline(1.0, 0.0, t.card_border)
-            .shadow(1.0, 2.0, Color::BLACK.alpha(0.25))
-            .shadow(6.0, 18.0, Color::BLACK.alpha(0.16))
+            .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.25))
+            .t_shadow(6.0, 18.0, Color::BLACK.alpha(0.16))
             .hover(t.hover)
             .motion(crate::theme::motion::CONTROL)
             .focusable(true)
@@ -1978,8 +1978,8 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
         .fill(t.card)
         .inset_edge()
         .outline(1.0, 0.0, t.card_border)
-        .shadow(1.0, 2.0, Color::BLACK.alpha(0.25))
-        .shadow(6.0, 18.0, t.shadow_soft)
+        .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.25))
+        .t_shadow(6.0, 18.0, t.shadow_soft)
         .scale(if focused { 1.05 } else { 1.0 })
         .motion(theme::motion::HOVER)
         .matched(format!("poster-{focus_key}"))
@@ -1994,7 +1994,7 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
         .cursor(rune::Cursor::Pointer)
         .on_press(move |s: &mut State| s.open_detail_from_card(open_item.clone(), match_id.clone()))
         .child(image)
-        .child(el().absolute(0.0, 0.0).w_full().h_full().linear_gradient(
+        .child(el().absolute(0.0, 0.0).w_full().h_full().t_soft_scrim(
             std::f32::consts::PI,
             [
                 (0.30, Color::TRANSPARENT),
@@ -2446,7 +2446,7 @@ fn cast_picker(s: &State, t: &tok::Theme) -> El {
         .fill(t.card)
         .inset_edge()
         .outline(1.0, 0.0, t.card_border)
-        .shadow(0.0, 18.0, theme::colors().shadow_soft)
+        .t_shadow(0.0, 18.0, theme::colors().shadow_soft)
         .child(
             row()
                 .w_full()
@@ -2700,7 +2700,7 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
         .fill(t.card)
         .inset_edge()
         .outline(1.0, 0.0, t.card_border)
-        .shadow(10.0, 24.0, t.shadow_soft)
+        .t_shadow(10.0, 24.0, t.shadow_soft)
         .scale(if focused { 1.05 } else { 1.0 })
         .motion(theme::motion::HOVER)
         .matched(match_id.clone())
@@ -2718,7 +2718,7 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
             el().absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
-                .linear_gradient(
+                .t_linear_gradient(
                     std::f32::consts::FRAC_PI_4,
                     [
                         (0.0, rune::Color::WHITE.alpha(0.10)),
@@ -2803,7 +2803,7 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
                 .radius(18.0)
                 .center()
                 .fill(crate::theme::accent())
-                .shadow(0.0, 8.0, rune::Color::BLACK.alpha(0.4))
+                .t_shadow(0.0, 8.0, rune::Color::BLACK.alpha(0.4))
                 .group_opacity(0.0, 1.0)
                 .hover(t.hover)
                 .motion(crate::theme::motion::CONTROL)
@@ -3045,7 +3045,7 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
                 // uses: the two must never read as the same state on one card.
                 .fill(rune::Color::BLACK.alpha(0.72))
                 .outline(1.0, 0.0, rune::Color::WHITE.alpha(0.28))
-                .shadow(0.0, 4.0, rune::Color::BLACK.alpha(0.35))
+                .t_shadow(0.0, 4.0, rune::Color::BLACK.alpha(0.35))
                 .child(text("✓").font(type_::caption()).color(rune::Color::WHITE)),
         );
     }
@@ -3104,14 +3104,14 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
         )
 }
 
-/// A poster's blurred wash under its full image. The wash stays put while the full image fades
-/// over it, so a late network answer reads as a focus pull rather than a blank card.
+/// A poster's blurred wash during its reveal fade, so a late answer reads as a focus pull.
 pub(super) fn poster_layers(s: &State, key: &str, fit: SurfaceFit) -> Option<El> {
     let image = s.images.get(key)?;
     let mut stack = el().w_full().h_full();
     // A fitted image is a logo with transparency: a blurred wash behind it would show through
     // the transparent parts as a smudge. Only opaque art gets the wash.
     if fit == SurfaceFit::Fill
+        && s.image_alpha(key) < 1.0
         && let Some(wash) = s.placeholders.get(key)
     {
         stack = stack.child(
@@ -3148,8 +3148,8 @@ pub(super) fn placeholder(item: &Item, t: &tok::Theme) -> El {
     el().w_full()
         .h_full()
         .fill(top)
-        .linear_gradient(std::f32::consts::PI, [(0.0, top), (1.0, bottom)])
-        .radial_gradient(
+        .t_linear_gradient(std::f32::consts::PI, [(0.0, top), (1.0, bottom)])
+        .t_radial_gradient(
             [0.5, 0.0],
             300.0,
             [
@@ -3221,7 +3221,7 @@ fn empty_state(t: &tok::Theme) -> El {
         .center()
         .gap(10.0)
         .padding(28.0)
-        .radial_gradient(
+        .t_radial_gradient(
             [0.5, 0.5],
             520.0,
             [
@@ -3252,7 +3252,7 @@ fn error_state(message: &str, t: &tok::Theme) -> El {
         .center()
         .gap(10.0)
         .padding(28.0)
-        .radial_gradient(
+        .t_radial_gradient(
             [0.5, 0.5],
             520.0,
             [

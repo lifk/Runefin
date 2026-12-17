@@ -6,7 +6,7 @@ use rune::tok;
 
 use crate::theme::FocusVisual;
 use crate::theme::SurfaceStyle;
-use crate::theme::{self, type_};
+use crate::theme::{self, TvPaint, type_};
 use rune::{Color, El, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input};
 
 use crate::detail::{self, DetailState};
@@ -62,7 +62,7 @@ pub(super) fn detail_screen(s: &State, detail: &DetailState) -> El {
         .h_full()
         .fill(t.bg)
         .child(backdrop(s, detail, &t, hero_h))
-        .child(el().absolute(0.0, 0.0).w_full().h(hero_h).linear_gradient(
+        .child(el().absolute(0.0, 0.0).w_full().h(hero_h).t_scrim(
             std::f32::consts::FRAC_PI_2,
             [
                 (0.0, t.bg.alpha(0.82)),
@@ -75,7 +75,7 @@ pub(super) fn detail_screen(s: &State, detail: &DetailState) -> El {
             el().absolute(0.0, (hero_h - 220.0).max(0.0))
                 .w_full()
                 .h(220.0)
-                .linear_gradient(
+                .t_soft_scrim(
                     std::f32::consts::PI,
                     [
                         (0.0, Color::TRANSPARENT),
@@ -100,7 +100,7 @@ pub(super) fn detail_screen(s: &State, detail: &DetailState) -> El {
                 .px(12.0)
                 .radius(17.0)
                 .center()
-                .shadow(1.0, 2.0, t.shadow)
+                .t_shadow(1.0, 2.0, t.shadow)
                 .hover(t.hover)
                 .motion(crate::theme::motion::CONTROL)
                 .focusable(true)
@@ -453,7 +453,7 @@ pub(super) fn playlist_create_modal(s: &State, item: &Item, t: &tok::Theme) -> E
         .focus_group()
         .fill(t.card)
         .outline(1.0, 0.0, t.card_border)
-        .shadow(0.0, 18.0, Color::BLACK.alpha(0.5))
+        .t_shadow(0.0, 18.0, Color::BLACK.alpha(0.5))
         .child(text("New playlist").font(type_::section()).color(t.text))
         .child(
             text(format!("Starts with {}", item.name))
@@ -529,7 +529,7 @@ pub(super) fn playlist_picker(s: &State, item: &Item, t: &tok::Theme) -> El {
         .radius(14.0)
         .fill(t.card)
         .outline(1.0, 0.0, t.card_border)
-        .shadow(0.0, 18.0, Color::BLACK.alpha(0.5))
+        .t_shadow(0.0, 18.0, Color::BLACK.alpha(0.5))
         .child(
             row()
                 .w_full()
@@ -662,7 +662,7 @@ pub(super) fn collection_picker(s: &State, item: Option<&Item>, t: &tok::Theme) 
         .radius(14.0)
         .fill(t.card)
         .outline(1.0, 0.0, t.card_border)
-        .shadow(0.0, 18.0, Color::BLACK.alpha(0.5))
+        .t_shadow(0.0, 18.0, Color::BLACK.alpha(0.5))
         .child(
             row()
                 .w_full()
@@ -775,7 +775,7 @@ fn backdrop(s: &State, detail: &DetailState, _t: &tok::Theme, height: f32) -> El
             .w_full()
             .h(height)
             .fill(top)
-            .linear_gradient(std::f32::consts::PI, [(0.0, top), (1.0, bottom)]),
+            .t_linear_gradient(std::f32::consts::PI, [(0.0, top), (1.0, bottom)]),
     };
     // A muted theme video is decoration over the still backdrop; it never takes input.
     if s.theme_video_on
@@ -945,9 +945,9 @@ fn hero(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
         .radius(19.0)
         .center()
         .fill(crate::theme::accent())
-        .gradient(Color::WHITE.alpha(0.18), Color::TRANSPARENT)
-        .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-        .shadow(4.0, 12.0, crate::theme::accent().alpha(0.35))
+        .t_gradient(Color::WHITE.alpha(0.18), Color::TRANSPARENT)
+        .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
+        .t_shadow(4.0, 12.0, crate::theme::accent().alpha(0.35))
         .hover(t.hover)
         .motion(crate::theme::motion::CONTROL)
         .focusable(true)
@@ -1089,9 +1089,9 @@ fn hero(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
                             // The same accent as the primary it belongs to: it is that
                             // button's options, not a second action with a stray glyph.
                             .fill(crate::theme::accent())
-                            .gradient(Color::WHITE.alpha(0.18), Color::TRANSPARENT)
-                            .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-                            .shadow(4.0, 12.0, crate::theme::accent().alpha(0.35))
+                            .t_gradient(Color::WHITE.alpha(0.18), Color::TRANSPARENT)
+                            .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
+                            .t_shadow(4.0, 12.0, crate::theme::accent().alpha(0.35))
                             .hover(t.hover)
                             .motion(crate::theme::motion::CONTROL)
                             .focusable(true)
@@ -1254,9 +1254,9 @@ fn hero(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
                                 .radius(9.0)
                                 .center()
                                 .fill(t.card)
-                                .gradient(Color::WHITE.alpha(0.075), Color::TRANSPARENT)
-                                .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-                                .shadow(2.0, 6.0, Color::BLACK.alpha(0.18))
+                                .t_gradient(Color::WHITE.alpha(0.075), Color::TRANSPARENT)
+                                .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
+                                .t_shadow(2.0, 6.0, Color::BLACK.alpha(0.18))
                                 .outline(1.0, 0.0, t.card_border)
                                 .hover(t.hover)
                                 .motion(crate::theme::motion::CONTROL)
@@ -2019,7 +2019,7 @@ fn queue_button(
         } else {
             t.card
         })
-        .gradient(
+        .t_gradient(
             if primary {
                 Color::WHITE.alpha(0.18)
             } else {
@@ -2028,8 +2028,8 @@ fn queue_button(
             Color::TRANSPARENT,
         )
         .outline(1.0, 0.0, t.card_border)
-        .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-        .shadow(
+        .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
+        .t_shadow(
             if primary { 4.0 } else { 2.0 },
             if primary { 12.0 } else { 6.0 },
             if primary {
@@ -2276,8 +2276,8 @@ fn next_up(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
                     .surface_sheen()
                     .inset_edge()
                     .outline(1.0, 0.0, t.card_border)
-                    .shadow(1.0, 2.0, t.shadow)
-                    .shadow(6.0, 18.0, t.shadow_soft)
+                    .t_shadow(1.0, 2.0, t.shadow)
+                    .t_shadow(6.0, 18.0, t.shadow_soft)
                     .hover(t.hover)
                     .motion(crate::theme::motion::CONTROL)
                     .role("button")

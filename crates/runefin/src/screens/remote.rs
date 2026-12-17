@@ -5,7 +5,7 @@ use rune::tok;
 
 use crate::theme::FocusVisual;
 use crate::theme::SurfaceStyle;
-use crate::theme::{self, type_};
+use crate::theme::{self, TvPaint, type_};
 use rune::{El, ScrollSpec, col, el, row, text};
 
 use crate::detail::format_time;
@@ -154,7 +154,7 @@ fn session_row(session: &SessionInfo, t: &tok::Theme) -> El {
                     .center()
                     .fill(if paused { crate::theme::accent() } else { t.bg })
                     .surface_sheen()
-                    .shadow(1.0, 2.0, t.shadow)
+                    .t_shadow(1.0, 2.0, t.shadow)
                     .hover(t.hover)
                     .motion(crate::theme::motion::CONTROL)
                     .focusable(true)
@@ -182,7 +182,7 @@ fn session_row(session: &SessionInfo, t: &tok::Theme) -> El {
                     .center()
                     .fill(t.bg)
                     .surface_sheen()
-                    .shadow(1.0, 2.0, t.shadow)
+                    .t_shadow(1.0, 2.0, t.shadow)
                     .hover(t.hover)
                     .motion(crate::theme::motion::CONTROL)
                     .focusable(true)
@@ -201,7 +201,7 @@ fn session_row(session: &SessionInfo, t: &tok::Theme) -> El {
                     .center()
                     .fill(t.bg)
                     .surface_sheen()
-                    .shadow(1.0, 2.0, t.shadow)
+                    .t_shadow(1.0, 2.0, t.shadow)
                     .hover(t.hover)
                     .motion(crate::theme::motion::CONTROL)
                     .focusable(true)
@@ -222,7 +222,7 @@ fn session_row(session: &SessionInfo, t: &tok::Theme) -> El {
                     .center()
                     .fill(t.bg)
                     .surface_sheen()
-                    .shadow(1.0, 2.0, t.shadow)
+                    .t_shadow(1.0, 2.0, t.shadow)
                     .hover(t.hover)
                     .motion(crate::theme::motion::CONTROL)
                     .focusable(true)
@@ -243,7 +243,7 @@ fn session_row(session: &SessionInfo, t: &tok::Theme) -> El {
                     .center()
                     .fill(t.bg)
                     .surface_sheen()
-                    .shadow(1.0, 2.0, t.shadow)
+                    .t_shadow(1.0, 2.0, t.shadow)
                     .hover(t.hover)
                     .motion(crate::theme::motion::CONTROL)
                     .focusable(true)
@@ -273,8 +273,8 @@ fn session_row(session: &SessionInfo, t: &tok::Theme) -> El {
                 t.card_border
             },
         )
-        .shadow(1.0, 2.0, t.shadow)
-        .shadow(6.0, 18.0, t.shadow_soft)
+        .t_shadow(1.0, 2.0, t.shadow)
+        .t_shadow(6.0, 18.0, t.shadow_soft)
         .child(
             col()
                 .grow(1.0)

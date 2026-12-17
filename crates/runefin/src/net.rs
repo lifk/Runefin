@@ -169,7 +169,7 @@ fn image_worker(
             }
         };
         let started = rune::time::Instant::now();
-        let bytes = crate::image::load_or_fetch(
+        let loaded = crate::image::load_or_fetch(
             &request.source,
             &request.url,
             request.fallback_url.as_deref(),
@@ -180,15 +180,10 @@ fn image_worker(
             started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
             Ordering::Relaxed,
         );
-        let placeholder = request
-            .placeholder
-            .then(|| {
-                bytes
-                    .as_ref()
-                    .ok()
-                    .and_then(|bytes| crate::image::placeholder(bytes).ok())
-            })
-            .flatten();
+        let (bytes, placeholder) = match loaded {
+            Ok(loaded) => (Ok(loaded.bytes), loaded.placeholder),
+            Err(error) => (Err(error), None),
+        };
         if let Ok(mut queue) = queue.lock() {
             queue.push(Msg::Image {
                 key: request.key,
@@ -632,7 +627,8 @@ impl Worker {
                     request.fallback_url.as_deref(),
                     &request.key,
                     false,
-                );
+                )
+                .map(|loaded| loaded.bytes);
                 LAST_JOB_MS.store(
                     started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
                     Ordering::Relaxed,

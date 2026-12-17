@@ -8,7 +8,7 @@ use rune::tok;
 
 use crate::theme::FocusVisual;
 use crate::theme::SurfaceStyle;
-use crate::theme::{self, type_};
+use crate::theme::{self, TvPaint, type_};
 use rune::{Color, El, GrowthSpec, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input};
 
 use crate::library::{GRID_COLUMNS, GRID_ROW_H, LIST_ROW_H, LibraryState, SortMode, ViewMode};
@@ -38,7 +38,7 @@ fn library_ambient(t: &tok::Theme) -> El {
         .w_full()
         .h_full()
         .no_focus_ring()
-        .child(el().absolute(0.0, 0.0).w_full().h(420.0).linear_gradient(
+        .child(el().absolute(0.0, 0.0).w_full().h(420.0).t_soft_scrim(
             std::f32::consts::PI,
             [
                 (0.0, t.card.alpha(0.55)),
@@ -46,7 +46,7 @@ fn library_ambient(t: &tok::Theme) -> El {
                 (1.0, Color::TRANSPARENT),
             ],
         ))
-        .child(el().absolute(0.0, 0.0).w_full().h_full().radial_gradient(
+        .child(el().absolute(0.0, 0.0).w_full().h_full().t_radial_gradient(
             [0.80, 0.0],
             900.0,
             [
@@ -206,7 +206,7 @@ fn play_queue_button(label: &str, key: &str, t: &tok::Theme, shuffle: bool) -> E
         } else {
             crate::theme::accent()
         })
-        .gradient(
+        .t_gradient(
             if shuffle {
                 Color::WHITE.alpha(0.075)
             } else {
@@ -215,8 +215,8 @@ fn play_queue_button(label: &str, key: &str, t: &tok::Theme, shuffle: bool) -> E
             Color::TRANSPARENT,
         )
         .outline(1.0, 0.0, t.card_border)
-        .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-        .shadow(
+        .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
+        .t_shadow(
             if shuffle { 2.0 } else { 4.0 },
             if shuffle { 6.0 } else { 12.0 },
             if shuffle {
@@ -257,7 +257,7 @@ fn back_button(s: &State, t: &tok::Theme) -> El {
         .fill(t.card)
         .surface_sheen()
         .outline(1.0, 0.0, t.card_border)
-        .shadow(1.0, 2.0, t.shadow)
+        .t_shadow(1.0, 2.0, t.shadow)
         .hover(t.hover)
         .motion(crate::theme::motion::CONTROL)
         .focusable(true)
@@ -305,7 +305,7 @@ fn library_toolbar(s: &State, library: &LibraryState, t: &tok::Theme) -> El {
                         t.card_border
                     },
                 )
-                .box_shadow(rune::Shadow {
+                .t_box_shadow(rune::Shadow {
                     y: 0.0,
                     blur: 0.0,
                     spread: if s.library_search.focused { 3.0 } else { 0.0 },
@@ -508,7 +508,7 @@ fn filters_panel(s: &State, library: &LibraryState, t: &tok::Theme) -> El {
         .py(12.0)
         .radius(12.0)
         .fill(t.bg)
-        .shadow(0.0, 12.0, t.shadow_soft)
+        .t_shadow(0.0, 12.0, t.shadow_soft)
         .outline(1.0, 0.0, t.card_border)
         .gap(10.0)
         .scroll(ScrollSpec {
@@ -1157,8 +1157,8 @@ fn library_body(s: &State, library: &LibraryState, t: &tok::Theme) -> El {
                         .center()
                         .fill(t.card)
                         .outline(1.0, 0.0, t.card_border)
-                        .shadow(1.0, 3.0, t.shadow)
-                        .shadow(6.0, 18.0, t.shadow_soft)
+                        .t_shadow(1.0, 3.0, t.shadow)
+                        .t_shadow(6.0, 18.0, t.shadow_soft)
                         .hover(t.hover)
                         .motion(crate::theme::motion::CONTROL)
                         .focusable(true)

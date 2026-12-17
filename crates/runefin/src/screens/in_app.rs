@@ -4,7 +4,7 @@
 use rune::tok;
 
 use crate::theme::FocusVisual;
-use crate::theme::{self, type_};
+use crate::theme::{self, TvPaint, type_};
 use rune::{Color, Drag, El, Icon, Phase, SurfaceFit, col, el, icon, row, text, text_input};
 
 use crate::detail::format_time;
@@ -106,7 +106,7 @@ pub(super) fn in_app_screen(s: &State) -> El {
             .radius(10.0)
             .clip_rounded(10.0)
             .outline(1.0, 0.0, Color::WHITE.alpha(0.18))
-            .shadow(0.0, 18.0, Color::BLACK.alpha(0.55))
+            .t_shadow(0.0, 18.0, Color::BLACK.alpha(0.55))
     } else {
         video.absolute(0.0, 0.0).w_full().h_full()
     };
@@ -185,9 +185,9 @@ fn resume_conflict_card(s: &State) -> Option<El> {
                     .radius(14.0)
                     .fill(t.card)
                     .outline(1.0, 0.0, t.card_border)
-                    .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-                    .shadow(6.0, 12.0, Color::BLACK.alpha(0.35))
-                    .shadow(16.0, 48.0, Color::BLACK.alpha(0.45))
+                    .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
+                    .t_shadow(6.0, 12.0, Color::BLACK.alpha(0.35))
+                    .t_shadow(16.0, 48.0, Color::BLACK.alpha(0.45))
                     .child(
                         text("Where should this start?")
                             .key("resume-conflict-title")
@@ -253,9 +253,9 @@ fn still_watching_card(s: &State) -> Option<El> {
                     .radius(14.0)
                     .fill(t.card)
                     .outline(1.0, 0.0, t.card_border)
-                    .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-                    .shadow(6.0, 12.0, Color::BLACK.alpha(0.35))
-                    .shadow(16.0, 48.0, Color::BLACK.alpha(0.45))
+                    .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
+                    .t_shadow(6.0, 12.0, Color::BLACK.alpha(0.35))
+                    .t_shadow(16.0, 48.0, Color::BLACK.alpha(0.45))
                     .items_center()
                     .child(
                         text("Still watching?")
@@ -431,7 +431,7 @@ fn quality_panel(s: &State, session: &crate::state::InAppSession, t: &tok::Theme
                 .focus_group()
                 .fill(t.card)
                 .outline(1.0, 0.0, t.card_border)
-                .shadow(0.0, 18.0, Color::BLACK.alpha(0.5))
+                .t_shadow(0.0, 18.0, Color::BLACK.alpha(0.5))
                 .child(
                     text("Quality")
                         .font(type_::section())
@@ -521,7 +521,7 @@ fn sleep_panel(s: &State, t: &tok::Theme) -> El {
                 .focus_group()
                 .fill(t.card)
                 .outline(1.0, 0.0, t.card_border)
-                .shadow(0.0, 16.0, Color::BLACK.alpha(0.45))
+                .t_shadow(0.0, 16.0, Color::BLACK.alpha(0.45))
                 .child(
                     text("Sleep timer")
                         .font(type_::caption())
@@ -547,7 +547,7 @@ fn buffering_overlay(session: &crate::state::InAppSession) -> Option<El> {
         .items_center()
         .fill(Color::BLACK.alpha(0.68))
         .outline(1.0, 0.0, Color::WHITE.alpha(0.14))
-        .shadow(0.0, 16.0, Color::BLACK.alpha(0.5))
+        .t_shadow(0.0, 16.0, Color::BLACK.alpha(0.5))
         .child(
             text(if starting {
                 "Preparing video…".to_string()
@@ -918,7 +918,7 @@ fn next_up_backdrop(s: &State) -> Option<El> {
                     .pixels_fit(image.pixels(), SurfaceFit::Fill)
                     .opacity(0.32),
             )
-            .child(el().absolute(0.0, 0.0).w_full().h_full().linear_gradient(
+            .child(el().absolute(0.0, 0.0).w_full().h_full().t_scrim(
                 std::f32::consts::PI,
                 [
                     (0.0, Color::BLACK.alpha(0.35)),
@@ -979,7 +979,7 @@ fn next_up_banner(s: &State, t: &tok::Theme) -> Option<El> {
         .radius(16.0)
         .fill(Color::BLACK.alpha(0.84))
         .outline(1.0, 0.0, Color::WHITE.alpha(0.14))
-        .shadow(0.0, 24.0, Color::BLACK.alpha(0.55))
+        .t_shadow(0.0, 24.0, Color::BLACK.alpha(0.55))
         .child(col().w(300.0).gap(8.0).child(thumb))
         .child(
             col()
@@ -1099,9 +1099,9 @@ fn accent_control(
         .radius(9.0)
         .center()
         .fill(crate::theme::accent())
-        .gradient(Color::WHITE.alpha(0.18), Color::TRANSPARENT)
-        .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-        .shadow(4.0, 12.0, crate::theme::accent().alpha(0.35))
+        .t_gradient(Color::WHITE.alpha(0.18), Color::TRANSPARENT)
+        .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
+        .t_shadow(4.0, 12.0, crate::theme::accent().alpha(0.35))
         .hover(Color::WHITE.alpha(0.18))
         .motion(crate::theme::motion::CONTROL)
         .focusable(true)
@@ -2243,7 +2243,7 @@ fn seek_preview(s: &State, session: &crate::state::InAppSession, _t: &tok::Theme
         .clip_rounded(8.0)
         .fill(Color::BLACK)
         .outline(1.0, 0.0, Color::WHITE.alpha(0.30))
-        .shadow(0.0, 12.0, Color::BLACK.alpha(0.6));
+        .t_shadow(0.0, 12.0, Color::BLACK.alpha(0.6));
     let window = match frame {
         Some(sprite) => window.child(sprite).child(
             el().absolute(0.0, preview_h - 28.0)
@@ -2326,7 +2326,7 @@ fn top_bar(title: &str, subtitle: &str, t: &tok::Theme) -> El {
         .absolute(0.0, 0.0)
         .w_full()
         .h(120.0)
-        .linear_gradient(
+        .t_soft_scrim(
             std::f32::consts::PI,
             [(0.0, Color::BLACK.alpha(0.78)), (1.0, Color::TRANSPARENT)],
         )
@@ -2512,7 +2512,7 @@ fn stats_panel(s: &State, session: &crate::state::InAppSession) -> El {
         .radius(12.0)
         .fill(Color::BLACK.alpha(0.82))
         .outline(1.0, 0.0, Color::WHITE.alpha(0.14))
-        .shadow(0.0, 14.0, Color::BLACK.alpha(0.45));
+        .t_shadow(0.0, 14.0, Color::BLACK.alpha(0.45));
     for (label, value) in rows {
         panel = panel.child(
             row()
@@ -2604,7 +2604,7 @@ fn live_status(s: &State, session: &crate::state::InAppSession, t: &tok::Theme) 
                 .h(8.0)
                 .radius(4.0)
                 .fill(tok::accent(2, true))
-                .shadow(0.0, 6.0, tok::accent(2, true).alpha(0.55)),
+                .t_shadow(0.0, 6.0, tok::accent(2, true).alpha(0.55)),
         )
         .child(
             text("LIVE")
@@ -2715,7 +2715,7 @@ fn volume_slider(s: &State, t: &tok::Theme) -> El {
                 .radius(knob / 2.0)
                 .fill(Color::WHITE)
                 .outline(if focused { 2.0 } else { 0.0 }, 0.0, crate::theme::accent())
-                .shadow(
+                .t_shadow(
                     0.0,
                     if focused { 6.0 } else { 2.0 },
                     if focused {
@@ -2860,7 +2860,7 @@ fn seek_bar(s: &State, session: &crate::state::InAppSession, progress: f32, t: &
                 .radius(knob / 2.0)
                 .fill(Color::WHITE)
                 .outline(if focused { 2.5 } else { 0.0 }, 0.0, crate::theme::accent())
-                .shadow(
+                .t_shadow(
                     0.0,
                     if focused { 8.0 } else { 3.0 },
                     if focused {
@@ -3065,7 +3065,7 @@ fn bottom_osd(
         .w_full()
         .h_full()
         .justify_end()
-        .linear_gradient(
+        .t_scrim(
             std::f32::consts::PI,
             [
                 (0.0, Color::TRANSPARENT),
@@ -3385,7 +3385,7 @@ fn transport_primary(glyph: &'static Icon, label: &str, t: &tok::Theme) -> El {
         .radius(24.0)
         .center()
         .fill(crate::theme::accent())
-        .shadow(0.0, 12.0, crate::theme::accent().alpha(0.35))
+        .t_shadow(0.0, 12.0, crate::theme::accent().alpha(0.35))
         .hover(t.hover)
         .motion(crate::theme::motion::CONTROL)
         .focusable(true)
@@ -3436,9 +3436,9 @@ fn control(label: &str, key: &str, t: &tok::Theme, on: impl Fn(&mut State) + 'st
             .radius(9.0)
             .center()
             .fill(Color::BLACK.alpha(0.34))
-            .gradient(Color::WHITE.alpha(0.07), Color::TRANSPARENT)
+            .t_gradient(Color::WHITE.alpha(0.07), Color::TRANSPARENT)
             .outline(1.0, 0.0, Color::WHITE.alpha(0.14))
-            .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
+            .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
             .hover(t.hover)
             .motion(crate::theme::motion::CONTROL)
             .focusable(true)

@@ -5,7 +5,7 @@ use rune::tok;
 use rune::{Color, El, col, el, row, text};
 
 use crate::state::State;
-use crate::theme::{self, FocusVisual, SurfaceStyle, type_};
+use crate::theme::{self, FocusVisual, SurfaceStyle, TvPaint, type_};
 
 /// One sheet for both layouts. The desktop variant is narrower but uses the same keys.
 pub(super) fn keyboard(s: &State) -> El {
@@ -221,8 +221,8 @@ pub(super) fn keyboard(s: &State) -> El {
         .fill(t.card)
         .surface_sheen()
         .outline(1.0, 0.0, t.card_border)
-        .shadow(1.0, 2.0, t.shadow)
-        .shadow(10.0, 28.0, t.shadow_soft)
+        .t_shadow(1.0, 2.0, t.shadow)
+        .t_shadow(10.0, 28.0, t.shadow_soft)
         .role("dialog")
         .label("On-screen keyboard")
         // Move between keys by laid-out row and column: Up/Down reach the key in the row

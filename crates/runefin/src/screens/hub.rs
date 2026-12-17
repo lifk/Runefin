@@ -5,7 +5,7 @@
 
 use crate::theme::FocusVisual;
 use crate::theme::SurfaceStyle;
-use crate::theme::{self, type_};
+use crate::theme::{self, TvPaint, type_};
 use jellyfin_api::LibraryView;
 use rune::{Color, El, ScrollSpec, col, el, icon, row, text, text_input};
 
@@ -267,7 +267,7 @@ fn tile(
         .radius(10.0)
         .clip_rounded(10.0)
         .fill(t.card)
-        .linear_gradient(std::f32::consts::PI, [(0.0, wash_top), (1.0, wash_bottom)])
+        .t_linear_gradient(std::f32::consts::PI, [(0.0, wash_top), (1.0, wash_bottom)])
         .surface_sheen()
         .inset_edge()
         .children(art.map(|image| {

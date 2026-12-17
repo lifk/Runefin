@@ -158,6 +158,9 @@ pub unsafe extern "C" fn runefin_tizen_start(
     // SAFETY: called from the UI thread before Rune starts any GPU workers, and Rune is the only
     // reader of RUNE_GPU_BACKEND in this process.
     unsafe { std::env::set_var("RUNE_GPU_BACKEND", "gl") };
+    // GLES has no sRGB texture-view alias; use Rune's single-tap GL image path.
+    unsafe { std::env::set_var("RUNE_GL_SRGB_IMAGE_FAST", "1") };
+    unsafe { std::env::set_var("RUNE_GL_HOT_PIPELINES", "1") };
     stop_current();
     let raw_display = RawDisplayHandle::Wayland(WaylandDisplayHandle::new(display));
     let raw_window = RawWindowHandle::Wayland(WaylandWindowHandle::new(window));

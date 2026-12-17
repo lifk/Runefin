@@ -12,7 +12,7 @@ use crate::state::{
 };
 use crate::theme::FocusVisual;
 use crate::theme::SurfaceStyle;
-use crate::theme::{self, type_};
+use crate::theme::{self, TvPaint, type_};
 
 use super::{CARD_GAP, CARD_H, CARD_W, initial, poster_layers, sidebar};
 
@@ -71,7 +71,7 @@ fn page_header(s: &State, t: &tok::Theme) -> El {
                 .center()
                 .fill(t.card)
                 .surface_sheen()
-                .shadow(1.0, 2.0, t.shadow)
+                .t_shadow(1.0, 2.0, t.shadow)
                 .hover(t.hover)
                 .motion(crate::theme::motion::CONTROL)
                 .focusable(true)
@@ -647,7 +647,7 @@ pub(super) fn discover_card(item: &seerr_api::DiscoverItem, s: &State, t: &tok::
                 .fill(t.card)
                 .inset_edge()
                 .outline(1.0, 0.0, t.card_border)
-                .shadow(10.0, 24.0, t.shadow_soft);
+                .t_shadow(10.0, 24.0, t.shadow_soft);
             super::report_focused_rect(poster_box, s, &card_key)
                 .child(poster)
                 .children(
@@ -897,7 +897,7 @@ fn request_row(request: &seerr_api::MediaRequest, s: &State, t: &tok::Theme) -> 
                         .h_full()
                         .radius(3.0)
                         .fill(crate::theme::accent())
-                        .shadow(0.0, 4.0, crate::theme::accent().alpha(0.30))
+                        .t_shadow(0.0, 4.0, crate::theme::accent().alpha(0.30))
                         .child(
                             el().absolute(0.0, 0.0)
                                 .w_full()
@@ -929,8 +929,8 @@ fn request_row(request: &seerr_api::MediaRequest, s: &State, t: &tok::Theme) -> 
         .inset_edge()
         .radius(12.0)
         .outline(1.0, 0.0, t.card_border)
-        .shadow(1.0, 2.0, t.shadow)
-        .shadow(6.0, 18.0, t.shadow_soft)
+        .t_shadow(1.0, 2.0, t.shadow)
+        .t_shadow(6.0, 18.0, t.shadow_soft)
         .child(
             el().w(82.0)
                 .h(123.0)
@@ -1305,7 +1305,7 @@ fn detail_body(s: &State, t: &tok::Theme) -> El {
                 .clip_rounded(14.0)
                 .fill(t.card)
                 .child(backdrop)
-                .child(el().absolute(0.0, 0.0).w_full().h_full().linear_gradient(
+                .child(el().absolute(0.0, 0.0).w_full().h_full().t_scrim(
                     std::f32::consts::PI,
                     [(0.0, t.bg.alpha(0.10)), (1.0, t.bg.alpha(0.92))],
                 )),
@@ -1323,7 +1323,7 @@ fn detail_body(s: &State, t: &tok::Theme) -> El {
                     .clip_rounded(12.0)
                     .fill(t.card)
                     .outline(1.0, 0.0, t.card_border)
-                    .shadow(12.0, 28.0, t.shadow_soft)
+                    .t_shadow(12.0, 28.0, t.shadow_soft)
                     .child(poster),
             )
             .child(info),

@@ -8,7 +8,7 @@ use rune::{Color, El, SurfaceFit, col, el, icon, row, text};
 use crate::state::State;
 use crate::theme::FocusVisual;
 use crate::theme::SurfaceStyle;
-use crate::theme::{self, type_};
+use crate::theme::{self, TvPaint, type_};
 
 pub(super) fn live_tv_screen(s: &State) -> El {
     let t = theme::colors();
@@ -171,7 +171,7 @@ fn channel_row(s: &State, channel: &jellyfin_api::Item, t: &tok::Theme) -> El {
         .unwrap_or_else(|| {
             el().w_full()
                 .h_full()
-                .linear_gradient(std::f32::consts::PI, [(0.0, wash_top), (1.0, wash_bottom)])
+                .t_linear_gradient(std::f32::consts::PI, [(0.0, wash_top), (1.0, wash_bottom)])
                 .inset_edge()
                 .center()
                 .child(
@@ -244,11 +244,11 @@ fn channel_row(s: &State, channel: &jellyfin_api::Item, t: &tok::Theme) -> El {
         .items_center()
         .radius(12.0)
         .fill(t.card)
-        .gradient(Color::WHITE.alpha(0.045), Color::TRANSPARENT)
+        .t_gradient(Color::WHITE.alpha(0.045), Color::TRANSPARENT)
         .inset_edge()
         .outline(1.0, 0.0, t.card_border)
-        .shadow(1.0, 2.0, Color::BLACK.alpha(0.25))
-        .shadow(6.0, 18.0, Color::BLACK.alpha(0.16))
+        .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.25))
+        .t_shadow(6.0, 18.0, Color::BLACK.alpha(0.16))
         .hover(t.hover)
         .motion(crate::theme::motion::CONTROL)
         .focusable(true)
@@ -430,9 +430,9 @@ fn channel_row(s: &State, channel: &jellyfin_api::Item, t: &tok::Theme) -> El {
                 .radius(8.0)
                 .center()
                 .fill(crate::theme::accent())
-                .gradient(Color::WHITE.alpha(0.18), Color::TRANSPARENT)
-                .shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-                .shadow(4.0, 12.0, crate::theme::accent().alpha(0.35))
+                .t_gradient(Color::WHITE.alpha(0.18), Color::TRANSPARENT)
+                .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
+                .t_shadow(4.0, 12.0, crate::theme::accent().alpha(0.35))
                 .child(text("Watch").font(type_::label()).color(theme::on_accent())),
         )
 }
@@ -654,7 +654,7 @@ fn live_preview(s: &State, t: &tok::Theme) -> Option<El> {
         .unwrap_or_else(|| {
             el().w_full()
                 .h_full()
-                .linear_gradient(std::f32::consts::PI, [(0.0, wash_top), (1.0, wash_bottom)])
+                .t_linear_gradient(std::f32::consts::PI, [(0.0, wash_top), (1.0, wash_bottom)])
                 .inset_edge()
                 .center()
                 .child(

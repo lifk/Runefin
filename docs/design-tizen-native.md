@@ -1,9 +1,9 @@
 # Runefin on Tizen TV — native target design
 
-Status: **Phase 0 surface stack and the Phase 1 .NET shell are running on the S90C; visual
-screen/input/60 fps checks and AVPlay are still pending.** The target S90C reports `armv7l`, so the
-32-bit `arm` probe and build come first. Nothing here changes the shipping web or desktop targets
-until the on-TV checks pass.
+Status: **Phase 0 surface stack, the Phase 1 .NET shell and AVPlay overlay playback run on the
+S90C; the fixed 16.7 ms frame budget is still being tuned (detail-page scroll redraws measure
+~65–115 ms/frame on the TV GPU).** The target S90C reports `armv7l`, so the 32-bit `arm` probe and
+build come first. Nothing here changes the shipping web or desktop targets.
 
 Date: 2026-12-10
 Target: Samsung Tizen 9.0 TVs from 2021 on; first device `TQ77S93CATXXC` (S90C 77").
@@ -229,8 +229,9 @@ and starts in under a second, with no server transcode.
   surface and full-screen black fill, reports its laid-out video rect in logical points, and
   the library sets AVPlay's display mode to `DST_ROI` with that rect in physical pixels. A
   transparent Rune swapchain is requested first with an opaque fallback if the GLES config has
-  no alpha compositing mode. Initial wiring still needs on-TV validation of the display handle,
-  transparent compositing and ROI coordinates.
+  no alpha compositing mode. On the S90C the EGL config initially reported only `Opaque`; Rune
+  fork `8b1f57f99` exposes `PreMultiplied` when the selected config carries an alpha channel, and
+  the video plane is now visible behind the OSD at the reported ROI.
 - Text subtitles stay Rune's overlay (as web); image subtitles (PGS/VobSub) use AVPlay's
   subtitle support if the TV exposes it, otherwise the track is listed with the existing
   "desktop app" explanation.
@@ -249,6 +250,26 @@ and starts in under a second, with no server transcode.
   KROMA measured 1.2 s for their native shell against 2.1 s web on a 2024 The Frame).
 - Video start target: **< 1 s** for a 4K HEVC/HDR file, direct via AVPlay.
 - D-pad: no frame over 32 ms; 60 fps at rest.
+
+Measured on the S90C (1920×1080, 60 Hz surface, TV GLES):
+
+- **Tizen paint budget.** `theme::TvPaint` routes box shadows, chip sheens and radial glows to
+  no-ops on the `tizen` feature and replaces scrim gradients with flat translucent fills
+  (`t_scrim`); desktop/web still use Rune's exact effects. Rune's Reduce Transparency mode skips
+  backdrop blurs, and text shadows are a flat offset copy. A poster's 27×17 reveal wash is drawn
+  only while its 120 ms fade is active.
+- **GLES image path.** GLES has no sRGB texture-view alias, so Rune's exact four-tap sRGB image
+  shader dominated full-screen redraws. Fork `fb3445209` adds `RUNE_GL_SRGB_IMAGE_FAST` (one
+  hardware bilinear tap re-encoded once for opaque images), and `0c3940315` adds
+  `RUNE_GL_HOT_PIPELINES` (only the small `ImageFast`, `RectOpaque`, `RectFast` pinned pipelines).
+  `runefin_tizen_start` opts into both. The three small pipelines add one ~0.4 s compile frame on
+  startup; scrolling the detail page dropped from ~150–350 ms/frame to ~65–115 ms/frame, with
+  static frames ~18–22 ms. The remaining cost is full-screen redraw fill on the GPU's uber shader.
+- **Artwork cache.** Native image workers now validate a cached file by header plus JPEG/PNG/GIF
+  end marker and read the cached `<key>.ph` wash instead of decoding full artwork twice every
+  launch; only a fetch decodes once into the wash. On the TV the four image workers went from
+  ~9 s CPU each during startup to idle after the cache hit, and images appear without waiting on
+  the worker burst.
 
 ## 5. Build, sign, install
 
