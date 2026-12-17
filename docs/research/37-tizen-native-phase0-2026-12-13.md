@@ -265,6 +265,8 @@ Initial AVPlay plumbing is in place while the TV is offline:
 1. Visually confirm the Runefin connect screen on the S90C, then exercise Home, detail, library,
    D-pad/Back and 60 fps checks in `docs/design-tizen-native.md` §4.3–4.5.
 2. Validate the Phase 2 AVPlay wiring on the S90C and add image-subtitle/track support.
+3. Continue the frame-budget work with the breakdown, experiment results and ordered next steps
+   in `docs/research/39-tizen-native-frame-profile-2026-12-17.md`.
 
 
 ## Follow-up 2026-12-17: AVPlay compositing, scroll redraws and image cache

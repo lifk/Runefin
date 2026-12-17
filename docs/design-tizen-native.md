@@ -1,9 +1,11 @@
 # Runefin on Tizen TV — native target design
 
 Status: **Phase 0 surface stack, the Phase 1 .NET shell and AVPlay overlay playback run on the
-S90C; the fixed 16.7 ms frame budget is still being tuned (detail-page scroll redraws measure
-~65–115 ms/frame on the TV GPU).** The target S90C reports `armv7l`, so the 32-bit `arm` probe and
-build come first. Nothing here changes the shipping web or desktop targets.
+S90C; the fixed 16.7 ms frame budget is still being tuned (detail-page scroll frames measure
+~65–115 ms, dominated by GLES `present` plus gradient/general-shader draw splitting; see
+`docs/research/39-tizen-native-frame-profile-2026-12-17.md`).** The target S90C reports `armv7l`,
+so the 32-bit `arm` probe and build come first. Nothing here changes the shipping web or desktop
+targets.
 
 Date: 2026-12-10
 Target: Samsung Tizen 9.0 TVs from 2021 on; first device `TQ77S93CATXXC` (S90C 77").
@@ -265,6 +267,18 @@ Measured on the S90C (1920×1080, 60 Hz surface, TV GLES):
   `runefin_tizen_start` opts into both. The three small pipelines add one ~0.4 s compile frame on
   startup; scrolling the detail page dropped from ~150–350 ms/frame to ~65–115 ms/frame, with
   static frames ~18–22 ms. The remaining cost is full-screen redraw fill on the GPU's uber shader.
+- **Frame breakdown (2026-12-17).** Embedded `LayerHost` frames were temporarily instrumented
+  into `acquire`, `runtime`, `prepare_draw`, `prepare_ui`, encode, `submit` and `present`.
+  Steady scrolling frames measured `present` ~40–80 ms (spikes to ~100 ms), `runtime` ~17–25 ms,
+  `prepare_draw` ~5–15 ms (spikes up to ~58 ms), `submit` ~2–4 ms and encode <1 ms. Removing the
+  two-stop Tizen `t_soft_scrim` gradients as an experiment collapsed 49–60 draw calls to ~7–9
+  and `present` to ~10–17 ms, but that experiment needs re-measurement with the route log on a
+  known scroll screen and must keep visual scrims. The next leases are: get scrolling frames off
+  the general uber-gradient shader (flat fills or a small pinned linear-gradient path), fix
+  `ImageFast`'s GLES four-tap fallback, reduce `EmbedDamage::prepare` work for full-frame
+  animations, and profile the runtime phases. Embedded `LayerHost` currently does not deliver
+  Rune's `on_frame_encoded`/`on_frame_stage` hooks. Details and the ordered next-step list live in
+  `docs/research/39-tizen-native-frame-profile-2026-12-17.md`.
 - **Artwork cache.** Native image workers now validate a cached file by header plus JPEG/PNG/GIF
   end marker and read the cached `<key>.ph` wash instead of decoding full artwork twice every
   launch; only a fetch decodes once into the wash. On the TV the four image workers went from
