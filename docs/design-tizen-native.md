@@ -1,12 +1,14 @@
 # Runefin on Tizen TV — native target design
 
-Status: **Direct first-party EGL/GLES backend landed on the upstream `fe288ae75d` merge (fork
-`clean/2026-12-18`, Runefin pin `075f98da38`); the S90C installs, launches, renders and accepts
-D-pad input with no errors in the log, and host checks pass. Frame pacing is still being tuned:
-the earlier detail-page measurements (~65–115 ms) predate the migration and need re-measuring;
-the 2026-12-18 S90C smoke measured 17.8 ms mean over a 12-frame key sample (10.6–31.2 ms) and
-AVPlay was not re-tested in that pass. The ordered backend optimization plan starts with a
-re-baseline on the direct backend: `docs/plans/2026-12-18-gles-backend-optimization.md`.** The
+Status: **Direct first-party EGL/GLES backend landed on the upstream `fe288ae75d` merge and its
+P0-P6 optimization pass is complete (fork `clean/2026-12-18`, Runefin pin `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1`).** The S90C
+installs, launches, renders, accepts D-pad input and plays AVPlay behind the transparent OSD hole
+with no GL/EGL errors or panics; the warm fixed D-pad sequence measures median 13.73 ms / p95
+14.57 ms / max 26.78 ms on the final pin (an earlier run measured 11.65 / 15.35 / 18.44 ms)
+with one pass and zero alias copies/uploads, and steady AVPlay frames are
+~2-4 ms. Cold-start/first-paint spikes and first-time AVPlay OSD/resume surface costs remain for
+the next pass; P7 visual polish is deliberately not started. See
+`docs/plans/2026-12-18-gles-backend-optimization.md` for the measurements and remaining gaps. The
 target S90C reports `armv7l`, so the 32-bit `arm` probe and build come first. Nothing here changes
 the shipping web or desktop targets.
 
@@ -180,48 +182,63 @@ display/window pair. The Tizen target uses that existing path rather than a new 
 - **Backend shape (2026-12-18).** The backend loads `libEGL.so.1` and `libwayland-egl.so.1` at
   runtime (`khronos-egl` dynamic + `glow`), translates WGSL to GLSL ES 300/310/320 with Naga
   (`ADJUST_COORDINATE_SPACE`) and remaps uniform/sampler bindings after link, and executes
-  command buffers synchronously under a per-device GL lock. WebGPU textures/buffers are
-  zero-initialized, render passes use temporary FBOs, sRGB/linear view-format aliases are
-  handled for sampling and render targets, and the swapchain renders to an internal texture/FBO
-  and blits with reversed Y into the EGL window at present. Compute pipelines and external
-  textures are intentionally unimplemented: the Tizen app uses AVPlay's video plane behind a
-  transparent hole. The fork GL fast paths (`RUNE_GL_SRGB_IMAGE_FAST`,
-  `RUNE_GL_HOT_PIPELINES`) are carried by the render side. Owning the backend also exposes the
-  next optimization levers directly (state/FBO/alias caching, direct presentation, zero-init and
-  upload paths, compiled-program caching, and specialized hot pipelines); see
-  `docs/plans/2026-12-18-gles-backend-optimization.md`.
+  command buffers synchronously under a per-device GL lock. The optimized pass adds a persistent
+  `ExecState` GL cache, pooled FBOs and cached view aliases, same-format mip sub-views of
+  sampled-only textures bound directly through cached `TEXTURE_BASE_LEVEL`/`TEXTURE_MAX_LEVEL`
+  (format reinterpretation and render-attachment partial views copy an alias), lazy per-level
+  texture zero-init, chunked
+  worker uploads with off-UI-thread throttling, Naga module reuse and a disk
+  `glProgramBinary` program cache, env-gated per-frame backend counters
+  (`RUNE_GLES_PROFILE`) and embedded frame phase counters. The swapchain still renders to an
+  internal texture/FBO and blits with reversed Y into the EGL window at present; direct-to-window
+  rendering was rejected because of orientation, sRGB/blend-target and transparent AVPlay plane
+  handling. Compute pipelines and external textures are intentionally unimplemented: the Tizen
+  app uses AVPlay's video plane behind a transparent hole. The fork GL fast paths
+  (`RUNE_GL_SRGB_IMAGE_FAST`, `RUNE_GL_HOT_PIPELINES`) and Tizen paint/layout policy are
+  described in `docs/plans/2026-12-18-gles-backend-optimization.md`.
 - **Fork pin (2026-12-18).** Upstream retired the vendored wgpu/wgpu-hal/naga stack and moved to
-  direct Metal/DX12/Vulkan/WebGPU backends. The fork now merges upstream `fe288ae75d` as
-  `3b2486b347` on `clean/2026-12-18` and adds this direct GLES backend (plus `6007bf66d9` so
-  downstream `rune/test-support` forwards `rune-runtime/test-helpers`). Runefin pins
-  `075f98da38e3a242c0bb1a879a37984623437553` after the backend optimization pass, drops the old
-  `[patch.crates-io]` wgpu/wgpu-hal/naga entries, and enables the new upstream gates on its Rune dependency (`uber-shaders`,
-  `layer-effects`, `partial-damage`, `retained-paint`, `desktop-shell`, `animated`,
-  `svg-raster`, `text-edit`, `virtual-list`, plus `rune/gles` on Tizen). See
+  direct Metal/DX12/Vulkan/WebGPU backends. The fork merges upstream `fe288ae75d` as
+  `3b2486b347` on `clean/2026-12-18` and adds this direct GLES backend plus the P0-P6
+  optimization commits (including `6007bf66d9` so downstream `rune/test-support` forwards
+  `rune-runtime/test-helpers`). Runefin pins `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1`, drops the old
+  `[patch.crates-io]` wgpu/wgpu-hal/naga entries, and enables the upstream gates on its Rune
+  dependency (`uber-shaders`, `layer-effects`, `partial-damage`, `retained-paint`,
+  `desktop-shell`, `animated`, `svg-raster`, `text-edit`, `virtual-list`, plus
+  `rune/gles` on Tizen). See
   `docs/research/40-rune-upgrade-and-divergence-2026-12-17.md`.
 - **Frames.** `LayerHost::frame()` renders into the surface and reports whether it drew,
   whether animation continues, and the next wake deadline. `runefin_tizen_frame` gates the
-  call on input/dirty state, `animating`, the wake deadline and a worker-wake flag, and
-  returns the milliseconds until the next check (0 while animating, a timer deadline, or a
-  50 ms idle poll). The shell reschedules an `Ecore` timer with that delay; an idle screen
-  consumes no GPU frames, and input/resize replace the timer with an immediate one. A frame
-  blocks in GLES present for ~20 ms on the S90C, so `EcoreAnimator` is not used: its 1/60 s
-  tick stayed overdue when every frame took longer, which starved Ecore's fd poll and
-  delayed Evas key events by ~20 s. `window.PullUp()` and `window.Active()` are called on
+  call on input/dirty state, `animating`, the wake deadline, a worker-wake flag and the
+  100 ms active-playback poll, and returns the milliseconds until the next check (0 for
+  animation, a timer deadline, or a 50 ms idle poll). The shell reschedules an `Ecore` timer
+  with that delay; an idle screen consumes no GPU frames and input/resize replace the timer
+  with an immediate one. `EcoreAnimator` is not used (its overdue 1/60 s tick starved Ecore's
+  fd poll and delayed Evas key events by ~20 s while a present waited); the host instead
+  paces consecutive animation frames 16.667 ms apart with the timer so the S90C's deferred
+  EGL buffer wait sits between frames, while input wakes preempt it. Key releases mark dirty
+  only when `key_up` changed state. `window.PullUp()` and `window.Active()` are called on
   show and resume so the window owns keyboard focus.
 - **Effects and motion.** The S90C GLES stack makes backdrop blur and offscreen text-blur
   layers disproportionately expensive: profiling the movie detail page measured ~90 ms for the
   Back pill's `backdrop_blur(12)` alone and ~24 ms for per-label `.blur(2.0)` shadows on
-  animated redraws. The Tizen host turns on Rune's Reduce Transparency mode (dropping backdrop
-  blur passes at paint time), the `tizen` feature skips those blur layers and gives frosted
-  panels a stronger translucent fill, and `readable_text` uses a flat offset copy instead of a
-  blurred shadow. The app's Settings → Reduced motion row is wired to `Cx::reduced_motion`, so
-  a TV can land springs immediately if animation redraws still cost too much.
+  animated redraws. The Tizen host always enables Rune's Reduce Transparency (dropping backdrop
+  blur passes at paint time), the `tizen` feature skips those blur layers, gives frosted panels
+  a stronger translucent fill, routes scrims to flat translucent fills, and gives
+  `readable_text` a flat offset copy without a wrapper layer. Tizen cards drop the
+  `clip_rounded` wrapper, decorative hover/sheen layers and motion/animated tracks, draw the
+  rounded poster through the image shader, use a static white focus outline and single-line
+  truncated titles, and skip the root focus glow/focus scale; cast portraits are capped at 10
+  and memoized, and Similar at 8. The host defaults Reduced motion on only when the viewer has
+  not chosen a setting (`state.config.reduce_motion.is_none()`); Settings → Reduced motion
+  persists an explicit On/Off choice and `Cx::reduced_motion` lands springs immediately.
 - **Input.** The shell maps remote keys to the stable `RUNEFIN_TIZEN_KEY_*` constants; the
   library translates them to `rune::KeyEvent` and feeds the app's `on_key`/runtime exactly as
   the web and desktop entries do. Pointer actions are translated the same way.
 - **Lifecycle.** Pause detaches the surface; resume reattaches it to the stored Wayland
-  handles. The app's `poll` keeps its state; no work on the UI thread.
+  handles and marks dirty. The app's `poll` keeps its state; no work on the UI thread. On the
+  S90C foregrounding another app stopped Runefin frames and relaunching it resumed drawing
+  with AVPlay still active; the first surface-reattach frame can still pay a one-off present
+  wait.
 - **Entry and scale.** `crates/runefin-tizen` is the cdylib owning the pointer/FFI seam and
   `LayerHost`; `runefin::tizen::app(big_screen, scale)` builds the same `AppSpec`
   (init/setup/poll/on_key/view) for it. The embedded host does not run Rune's native
@@ -238,7 +255,8 @@ display/window pair. The Tizen target uses that existing path rather than a new 
   Tizen services replace them. `runefin` keeps `unsafe_code = "forbid"`; the unsafe FFI and
   raw-handle code stays in `crates/runefin-tizen`.
 
-The app's screens, state and theme are shared unchanged. Storage/history/checkpoint/home-cache
+The app's screens, state and theme are shared, with small `cfg!(feature = "tizen")`
+paint/layout branches for TV effects, cards and cast. Storage/history/checkpoint/home-cache
 native paths use standard Rust filesystem code on Tizen for now.
 
 ### 4.4 Video and compositing
@@ -253,7 +271,10 @@ and starts in under a second, with no server transcode.
   thread, wires completed/error/buffering callbacks, and covers open/prepare, play/pause,
   seek, rate, volume/mute, position, duration, buffering, audio-track selection and stop.
   Main-thread display setup is queued to the frame timer from the network worker that starts
-  playback.
+  playback. Blocking AVPlay controls (pause/play, seek, rate, volume/mute, audio-track select)
+  are queued FIFO on an ordered `avplay-controls` worker; position and duration are cached
+  atomically and refreshed on that worker every 100 ms, with a stop message waking teardown
+  so no AVPlay call blocks the UI frame.
 - The video is a TV plane **below** the app window. The shell sets `Window.Alpha = true` and
   gives the player the ElmSharp window handle. The `tizen` in-app view skips the Rune video
   surface and full-screen black fill, reports its laid-out video rect in logical points, and
@@ -281,42 +302,46 @@ and starts in under a second, with no server transcode.
 - Video start target: **< 1 s** for a 4K HEVC/HDR file, direct via AVPlay.
 - D-pad: no frame over 32 ms; 60 fps at rest.
 
-Measured on the S90C (1920×1080, 60 Hz surface, TV GLES). The items below were recorded before
-the 2026-12-18 direct-GLES migration unless noted; re-measure on the new backend before relying
-on the numbers. The ordered direct-backend optimization plan is
-`docs/plans/2026-12-18-gles-backend-optimization.md`: measurement harness first, then GL state/
-allocation/FBO caching, presentation, zero-init/upload and shader caches, renderer fast paths,
-CPU frame cost, and visual quality only with measured headroom.
+Measured on the S90C (1920x1080, 60 Hz surface, TV GLES, official arm TPK with fork `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1`).
 
-- **Tizen paint budget.** `theme::TvPaint` routes box shadows, chip sheens and radial glows to
-  no-ops on the `tizen` feature and replaces scrim gradients with flat translucent fills
-  (`t_scrim`); desktop/web still use Rune's exact effects. Rune's Reduce Transparency mode skips
-  backdrop blurs, and text shadows are a flat offset copy. A poster's 27×17 reveal wash is drawn
-  only while its 120 ms fade is active.
-- **GLES image path.** GLES has no sRGB texture-view alias, so Rune's exact four-tap sRGB image
-  shader dominated full-screen redraws. Fork `fb3445209` adds `RUNE_GL_SRGB_IMAGE_FAST` (one
-  hardware bilinear tap re-encoded once for opaque images), and `0c3940315` adds
-  `RUNE_GL_HOT_PIPELINES` (only the small `ImageFast`, `RectOpaque`, `RectFast` pinned pipelines).
-  `runefin_tizen_start` opts into both. The three small pipelines add one ~0.4 s compile frame on
-  startup; scrolling the detail page dropped from ~150–350 ms/frame to ~65–115 ms/frame, with
-  static frames ~18–22 ms. The remaining cost is full-screen redraw fill on the GPU's uber shader.
-- **Frame breakdown (2026-12-17).** Embedded `LayerHost` frames were temporarily instrumented
-  into `acquire`, `runtime`, `prepare_draw`, `prepare_ui`, encode, `submit` and `present`.
-  Steady scrolling frames measured `present` ~40–80 ms (spikes to ~100 ms), `runtime` ~17–25 ms,
-  `prepare_draw` ~5–15 ms (spikes up to ~58 ms), `submit` ~2–4 ms and encode <1 ms. Removing the
-  two-stop Tizen `t_soft_scrim` gradients as an experiment collapsed 49–60 draw calls to ~7–9
-  and `present` to ~10–17 ms, but that experiment needs re-measurement with the route log on a
-  known scroll screen and must keep visual scrims. The next levers are: get scrolling frames off
-  the general uber-gradient shader (flat fills or a small pinned linear-gradient path), fix
-  `ImageFast`'s GLES four-tap fallback, reduce `EmbedDamage::prepare` work for full-frame
-  animations, and profile the runtime phases. Embedded `LayerHost` currently does not deliver
-  Rune's `on_frame_encoded`/`on_frame_stage` hooks. Details and the ordered next-step list live in
-  `docs/research/39-tizen-native-frame-profile-2026-12-17.md`.
+- **Tizen defaults and paint budget.** `runefin_tizen_start` selects the GLES backend and sets
+  `RUNE_GL_SRGB_IMAGE_FAST=1`, `RUNE_GL_HOT_PIPELINES=1`, `RUNE_SCROLL_PIXEL_SNAP=1`,
+  `RUNE_WHOLE_FRAMES=1`, `RUNE_PAINT_TEXT_FILL_BUDGET_US=1500` and
+  `RUNE_TEXT_PREFETCH_VIEWPORTS=8.0`; the host keeps Reduce Transparency on and defaults
+  Reduced motion only when the viewer has no explicit setting. `theme::TvPaint` routes box
+  shadows, chip sheens and radial glows to no-ops on `tizen`, replaces scrim gradients with
+  flat translucent fills (`t_scrim`, including `t_soft_scrim`), and uses a flat offset text
+  shadow without the wrapper layer. Tizen cards, cast and Similar rails use the simplified
+  paint/caps described in §4.3.
+- **GLES backend fast paths.** State/attrib/uniform caching, pooled FBOs and cached view
+  aliases; same-format mip sub-views of sampled-only textures bind directly with cached
+  base/max levels (format reinterpret and render-attachment partial views copy an alias); lazy
+  texture-level zero-init;
+  chunked yielding worker uploads; Naga module reuse plus a disk `glProgramBinary` cache; the
+  GLES single-tap opaque sRGB `ImageFast` branch; and embedded frame phase/stage profiling.
+  Decoded cached artwork starts its off-UI-thread upload through `Pixels::warm()`; cached Home
+  artwork requests are deferred when startup opens a saved non-Home screen, and Home load
+  completions refresh only the current route's images.
+- **S90C fixed D-pad sequence.** On the final TPK, the sequence `Up x4, Down x4, Right x3,
+  Left, Down, Right, Left` measured over its 14 steady key frames after the first settling key:
+  **wall median 13.73 ms, p95 14.57 ms, max 26.78 ms** (last 14: median 13.87 ms, p95 14.57,
+  max 26.78; an earlier run measured median 11.65 ms, p95 15.35 ms, max 18.44 ms). Each key
+  frame is **1 pass, 21-39 draws across the detail sections, 13-15/38 programs, 0 temporary
+  FBOs/textures/copies/uploads, compiles=0**; backend exec ~1-3 ms, blit 0.19-0.38 ms, swap
+  0.19-1.4 ms, present CPU 0.23-0.40 ms, lock wait <=0.05 ms. Host phases: runtime ~7-14 ms,
+  prepare ~0.1 ms, render ~1-4 ms, submit ~2-4 ms.
+- **AVPlay UI.** Steady playback poll frames run ~2-4 ms wall, Left/Right seek ~2.4 ms, and
+  warm pause/resume/OSD frames <=~7.4 ms; AVPlay calls are queued off the UI thread and its
+  clock is cached. Playback start, suspend/resume and first-time OSD reveal can still have
+  one-off present/layout spikes (observed ~33 ms first OSD reveal in an earlier cold run and
+  ~152-207 ms surface reattach first frame); the initial cold launch/first interaction also still has 60-139 ms frames while
+  network/artwork warm. P7 visual polish has not started.
 - **Artwork cache.** Native image workers now validate a cached file by header plus JPEG/PNG/GIF
   end marker and read the cached `<key>.ph` wash instead of decoding full artwork twice every
   launch; only a fetch decodes once into the wash. On the TV the four image workers went from
   ~9 s CPU each during startup to idle after the cache hit, and images appear without waiting on
   the worker burst.
+
 
 ## 5. Build, sign, install
 
@@ -462,47 +487,52 @@ the Rune feature set are reused.
 ## 11. Direct GLES migration verification (2026-12-18)
 
 - **Fork/backend host checks.** `cargo check -p rune --all-targets --features gles` passes;
-  `cargo test -p rune-gpu --features gles-tizen --test gles_backend` passes 3/3 (fragment-origin
-  readback, integer texture + group-1 uniform, vertical texture copy/offset). Rune render suite
-  under `--features gles`: 989 passed, 12 ignored, 14 failed; the failures are pre-existing
-  baseline/known issues on this host (the same categories reproduce on the default Vulkan
-  backend: atlas/prefix reset tests, compact-glyph 1-LSB parity, IGPU layer-spare policy,
-  encoder-lifecycle child tests, precompiled metallib/WGSL freshness, device-limit tests, plus
-  one parallel image-upload test that passes alone).
+  `cargo test -p rune-gpu --features gles-tizen --test gles_backend` passes 6/6 (fragment-origin
+  readback, integer texture + group-1 uniform, vertical texture copy/offset, dynamic-offset/
+  scissor state cache, lazy texture zero-init/chunked upload, partial-mip view refresh plus
+  reset). Rune render suite under
+  `--features gles`: 990 passed, 12 ignored, 13 failed; the failures are the pre-existing
+  baseline/known issues on this host (atlas/prefix reset tests, compact-glyph 1-LSB parity,
+  IGPU layer-spare policy, encoder/gpu-loss child tests, precompiled metallib/WGSL freshness,
+  device-limit tests). The pass's two new failures (direct-write upload test assertion and
+  backdrop blur sampling another mip of an attached render target) were fixed in `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1`;
+  no GLES-specific failure remains.
 - **Runefin app checks.** `scripts/check.sh` passes: guardrails, formatting, clippy `-D
-  warnings`, `jellyfin-api` 54 passed, `seerr-api` 25 passed, `runefin` 521 passed / 27 ignored,
-  `runefin-tizen` 3 passed, and optimized host `cargo build --release -p runefin`.
-  `cargo check -p runefin-web --target wasm32-unknown-unknown` passes. `scripts/snapshots.sh`
-  rewrites the 14 core PNGs with small differences from the upstream merge (≤4/255 channel,
-  ~0.1–0.2% of pixels).
-- **TV.** `packaging/tizen-native/build-shell.sh arm` builds
-  `packaging/tizen-native/out/org.runefin.app-arm.tpk`; `rn-tizen install --launch` installs on
-  the S90C, `Runefin.dll` stays alive, `/tmp/runefin-native.log` shows frames drawing and D-pad
-  key injection triggering redraws, with no errors/panics in the log. The prior
-  performance/painting instrumentation remains valid for the next tuning pass; AVPlay and a full
-  re-measurement are still pending.
+  warnings`, `jellyfin-api` 54 passed, `seerr-api` 25 passed, `runefin` 522 passed / 27
+  ignored, `runefin-tizen` 3 passed, and optimized host `cargo build --release -p runefin`.
+  `cargo check -p runefin-web --target wasm32-unknown-unknown` passes.
+  `scripts/snapshots.sh` rewrites the core PNGs with intended changes (focus-scale removal
+  on big-screen cards/hub and the pin's 1-LSB render parity); `scripts/snapshots.sh --all`
+  renders all 156 scenes successfully.
+- **TV.** `packaging/tizen-native/build-shell.sh arm` builds the signed
+  `packaging/tizen-native/out/org.runefin.app-arm.tpk`; `rn-tizen install --launch` installs
+  on the S90C and the app stays alive with no GL/EGL errors or panics. `RUNE_GLES_PROFILE`
+  on the S90C reports `renderer="Mali-G51"`, GLES 3.2, `ext_texture_view=false`,
+  `ext_timer_query=true`, `swap_interval=1`, `compiles=0` on warm frames, and the fixed
+  D-pad sequence meets the p95 <=16.7 ms / max <=32 ms target (details in
+  `docs/plans/2026-12-18-gles-backend-optimization.md`). AVPlay playback, pause/resume, seek,
+  OSD show/auto-hide and suspend/resume were exercised on the final build; steady player frames
+  stay ~2-4 ms, while first OSD reveal and surface reattach still have one-off spikes. No TV
+  screen-capture endpoint was available for pixel capture; visual checks used the committed
+  core snapshots, the full `--all` render pass and code-path checks. Cold launch/first
+  interaction spikes remain open for the next pass, and P7 visual polish has not started.
 - **Known stale artifacts.** The fork-modified media `video.wgsl` has not been recompiled into
   the precompiled DXBC/Metal archives (`crates/rune-media-surface/shaders/dxbc/video.*.dxbc`,
   `dxbc_hash.rs`, `dxbc_table.rs`, `shaders/metal/video_native*.metallib`, `metal_table.rs`);
   regenerating them needs Windows FXC / macOS Metal. Tizen's AVPlay path does not use those
   artifacts. Compute pipelines and external texture bindings are intentional GLES-backend
   stubs (Runefin Tizen draws AVPlay behind a transparent hole).
-- **Optimization pass (2026-12-18, P0-P6).** Fork commits through `075f98da38` add backend
-  profiling counters (`RUNE_GLES_PROFILE`), GL state/attrib/uniform caching, pooled FBOs and
-  cached view aliases, lazy per-level texture zero-initialization, chunked/yielding worker
-  uploads, Naga module reuse plus disk `glProgramBinary` program caching, embedded frame phase
-  timing, and the Tizen flat soft-scrim + GLES single-tap ImageFast shader transform. The
-  Tizen host now defaults to whole-frame dirty redraws (`RUNE_WHOLE_FRAMES=1`, skipping
-  expensive retained-damage planning) and Reduced motion unless the viewer picked a setting;
-  this keeps focus transitions to one pass without spring repaint storms. On the S90C a warm
-  12-key D-pad sequence (24 frames) measures wall median 8.1 ms / p95 16.1 ms / max 17.0 ms,
-  with 1 pass, 31 draws, 0 temporary FBOs/textures/copies, exec median 1.25 ms, blit 0.30 ms,
-  swap 0.28 ms, lock wait 0.02 ms and `compiles=0` per key frame. A cold first interaction
-  right after install still has image-upload/first-paint spikes (p95 ~32 ms on that run);
-  stage timing shows the warm key-frame budget is Rune CPU paint/commit (~10 ms runtime: View
-  ~2.3, Apply ~2.4, Commit ~7.2 inclusive, Paint ~1.8 ms). Full details, measurements and
-  remaining gaps are in `docs/plans/2026-12-18-gles-backend-optimization.md`; the 2026-12-18
-  TV pass still does not include AVPlay playback, suspend/resume or a visual screenshot review.
+- **Optimization pass (2026-12-18, P0-P6).** Fork commits through `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1` add backend profiling
+  counters, the GL state/attrib/uniform cache, pooled FBOs and cached view aliases with
+  direct same-format mip binding on sampled-only textures, lazy per-level texture
+  zero-initialization, chunked/yielding worker uploads, Naga module reuse plus disk `glProgramBinary` caching, embedded frame phase
+  timing, the Tizen flat scrim/ImageFast shader transform, bounded text shaping/prefetch,
+  whole-frame Tizen redraws, default-on Reduced motion only when unset, route-aware image
+  refresh/deferred cached Home artwork, simplified Tizen cards/cast/Similar, and queued AVPlay
+  controls/cached clock. Final S90C sequence on the final pin: wall median 13.73 ms / p95
+  14.57 ms / max 26.78 ms (an earlier run: 11.65 / 15.35 / 18.44 ms), one pass, 21-39 draws
+  across detail sections, zero temporary FBOs/textures/copies/uploads, `compiles=0`.
+  Remaining cold-start, first OSD reveal and suspend-reattach spikes are recorded in the plan.
 
 ## 12. References
 

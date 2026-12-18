@@ -3,7 +3,7 @@
 Follow-up to the direct EGL/GLES migration in `docs/design-tizen-native.md` §4.3/§11 and
 `docs/research/40-rune-upgrade-and-divergence-2026-12-17.md`. The backend is in the fork's
 `crates/rune-gpu/src/gles/{mod,egl,resources,shader,command}.rs` (Rune fork `clean/2026-12-18`,
-pin `075f98da38` after this plan's P0-P6 changes). Runefin owns the Tizen host and the
+pin `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1` after this plan's P0-P6 changes). Runefin owns the Tizen host and the
 `tizen`/hot-pipeline env setup in `crates/runefin-tizen/src/lib.rs`.
 
 ## Goal
@@ -20,11 +20,11 @@ current UI smooth and then spend the remaining budget on visual quality:
   the transparent video hole remain correct.
 - **Visuals:** only re-enable or add expensive effects after the common path has measured headroom.
 
-These are targets, not current claims. The 2026-12-18 S90C smoke measured a 12-frame D-pad sample
-at **17.8 ms mean / 18.8 ms median / 10.6-31.2 ms range** on the new backend; AVPlay, full route
-traversal and frame-stage timing were not re-measured. The 2026-12-17 breakdown below is from the
-previous instrumented embedded-host build and must be re-baselined before treating its buckets as
-current.
+These are targets, not current claims at the start of the pass. The final S90C measurements on
+the optimized backend are under **Completion status** below: the fixed warm D-pad sequence meets
+the p95 <= 16.7 ms and no-frame-over-32 ms targets, while cold-start/first-paint spikes and
+first-time AVPlay OSD/resume surface costs remain outside that sequence. P7 visual polish has
+deliberately not started.
 
 ## Step 0: measurement harness (do this before tuning)
 
@@ -286,96 +286,119 @@ before/after frame sample.
 
 ## Completion status — P0-P6 (2026-12-18)
 
-Implemented on fork `clean/2026-12-18` through `075f98da38` (Runefin pins that rev). The
-work kept the offscreen swapchain presentation and left visual polish (P7) untouched.
+P0-P6 are landed on fork `clean/2026-12-18` at `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1` (Runefin pins that rev). The S90C
+measurements below were taken on `a71209d8c4d7de0026d0a9279f628a4bbb395cd5`; `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1` adds
+the direct-write upload-test assertion fix and keeps direct partial mip views on
+sampled-only textures (render-attachment textures stay on aliases so backdrop blur is exact).
+The work kept the offscreen
+swapchain presentation and left visual polish (P7) untouched.
 
 - **P0 measurement harness — landed.** `rune-gpu/gles/profile.rs` adds env-gated
   `RUNE_GLES_PROFILE` counters with `RUNE_GLES_PROFILE_FILE` TV logging (context/driver and
   extensions, draws, passes, program switches, groups, actual state changes, temp FBOs/textures,
   copies, upload bytes, lock wait, execute, present, blit, swap, shader compile time/count);
-  `EmbedFrame` now reports `runtime_us`, `prepare_us`, `render_us` and `submit_us`
-  (`c3c4f8bf67`), and `runefin-tizen` logs frame wall/phase lines under
+  `EmbedFrame` reports `runtime_us`, `prepare_us`, `render_us` and `submit_us`, and
+  `runefin-tizen` logs frame wall/phase lines under
   `RUNEFIN_TIZEN_PROFILE`/`RUNEFIN_TIZEN_PROFILE_FILE`. Create
-  `/home/owner/.cache/runefin-native-profile` on TV to enable both logs plus a removable
-  `/home/owner/.cache/runefin-gles-profile-cache`; `/home/owner/.cache/runefin-native-whole`
-  opts into whole-frame drawing for comparison. Host checks: `cargo test -p rune-gpu
-  --features gles-tizen --test gles_backend` 6/6 (see below).
+  `/home/owner/.cache/runefin-native-profile` on TV to enable both logs (written to
+  `/tmp/runefin-tizen-profile.log` and `/tmp/runefin-gles-profile.log`) plus a removable
+  `/home/owner/.cache/runefin-gles-profile-cache`. `cargo test -p rune-gpu --features
+  gles-tizen --test gles_backend` passes 6/6.
 - **P1 state cache and pools — landed.** `ExecState` caches program, viewport/depth/scissor,
   cull/front-face/depth/stencil/color-mask/blend/blend-color, sampler and texture-unit bindings,
   vertex-buffer attrib layouts and uniform/storage buffer ranges; FBOs are pooled by signature
-  with `glCheckFramebufferStatus` skipped on reuse; sRGB/linear and mip/array view aliases are
-  cached on the source texture and refreshed only when its content generation changes; transient
-  texture/FBO creation per draw/pass is gone from steady profiles (`fbos=0 textures=0` on
-  normal frames). Tests: dynamic-offset/scissor multi-draw state-cache case and partial-mip view
-  refresh case pass.
+  with `glCheckFramebufferStatus` skipped on reuse; sRGB/linear and view aliases are cached on
+  the source texture and refreshed only when its content generation changes. Same-format mip
+  sub-views of sampled-only textures bind the source texture directly using cached
+  `TEXTURE_BASE_LEVEL`/`TEXTURE_MAX_LEVEL` instead of copying an alias texture; full views do
+  too. Render-attachment textures keep copied single-level aliases for partial mips (mutating
+  their base/max levels while rendering other mips in the same frame broke backdrop blur), as
+  does format reinterpretation. A full view resets the sampled level window; the partial-mip
+  test checks the mip fetch and full-view reset. Steady Tizen profiles show `fbos=0 textures=0
+  copies=0`.
 - **P2 presentation — profiled/evaluated, offscreen kept.** Present timing is split into lock
   wait, `set_surface`+Y-flipped `glBlitFramebuffer` and `eglSwapBuffers`. The S90C's
   `blit_ms` spikes (up to ~30 ms in interaction frames, ~180 ms in startup frames) are the GL
   wait for queued GPU draws, not a CPU copy; direct-to-window rendering was rejected because
   Naga's `ADJUST_COORDINATE_SPACE` orientation, sRGB/blend-target handling and the transparent
-  AVPlay surface would need a separate per-pass shader/orientation path. Steady present CPU is
-  ~0.2-0.3 ms, swap ~0.2-0.4 ms; swapping a texture with `glBlitFramebuffer` remains the one
-  full-screen GPU pass to revisit if GPU fill becomes the limiter.
+  AVPlay surface would need a separate per-pass shader/orientation path. On the final fixed
+  sequence present CPU is 0.23-0.40 ms, blit 0.22-0.37 ms and swap 0.19-0.54 ms at swap interval
+  1; swapping a texture with `glBlitFramebuffer` remains the one full-screen GPU pass to
+  revisit if GPU fill becomes the limiter.
 - **P3 shader/program cache — landed.** `ShaderModule` keeps the Naga-parsed/validated module
   and `ModuleInfo` so pipeline creation no longer parses/validates WGSL twice; programs are
   cached in memory by source/entry/constants/binding map and persisted with driver/GL-version in
   the key via `glGetProgramBinary`/`glProgramBinary` under the cache dir
-  (`~/.cache/rune-gles` or `RUNE_GLES_CACHE_DIR`). Host test twice with a temp cache confirmed
-  first-run saves and second-run cache hits. On S90C: cold first launch compiled 9 programs while
-  starting up; warm relaunch/interaction shows `compiles=0` and `shader_ms` only low-ms binary
-  loads; first interactive D-pad frame after startup has no compile spike.
+  (`~/.cache/rune-gles` or `RUNE_GLES_CACHE_DIR`; TV profile mode uses the removable cache
+  above). Host test twice with a temp cache confirmed first-run saves and second-run cache hits.
+  On S90C: cold first launch compiled 9 programs while starting up; warm relaunch/interaction
+  shows `compiles=0` and `shader_ms` only low-ms binary loads; first interactive D-pad frame
+  after startup has no compile spike.
 - **P4 zero-init/upload fast paths — landed.** Renderable-texture zeroing reuses pooled FBOs,
   non-renderable zero uploads use a shared 256 KiB zero block instead of per-mip allocations,
-  and `GlesTextureInner` now lazily zero-initializes missing mip levels on first sampling,
-  LoadOp::Load, copy or partial upload while marking full-level uploads/render clears initialized;
-  buffer zeroing uses the shared block. Large worker uploads are chunked (512 KiB texture bands,
-  256 KiB buffer chunks) with a thread yield between lock holds, and present/exec lock waits are
-  profiled separately. `lazy_texture_initialization_zeros_unwritten_pixels_and_chunks_large_uploads`
-  passes. TV upload frames: lazy-init removed the 15-45 ms texture-creation clear stalls; worker
-  lock waits in steady interaction frames are ~0.01-0.03 ms p95 (worst remains a large image
-  upload burst).
-- **P5 renderer fast paths — landed.** `TvPaint::t_soft_scrim` on `tizen` now uses the flat
-  `t_scrim` fill (no two-stop gradient splitting pinned runs); `gl_image_fast_wgsl` adds the
-  GLES single-tap sRGB opaque branch to `image_fast` when `RUNE_GL_SRGB_IMAGE_FAST` is set
-  (pure transform test passes). With the Tizen whole-frame default, steady S90C interaction
-  frames in the fixed D-pad sequence measure 1 pass, 31 draws, 13 programs, 107 state changes
-  and zero temp FBOs/textures/copies; earlier partial-damage runs had 1-4 passes and 48-65
-  draws. Renderer-side pass/layer collapse beyond the Tizen paint policy remains for a TV
-  visual/perf pass.
-- **P6 CPU frame pipeline — instrumentation + safe tuning.** Embedded `FrameSummary`/`EmbedFrame`
-  phase timing landed; whole-frame mode (`RUNE_WHOLE_FRAMES`) and skipping GLES damage planning
-  during animations were measured on the S90C and not kept as defaults: whole frames cut
-  `prepare_ms` median ~9.2 -> ~0.1 ms but raised `submit_ms` median ~4.5 -> ~8.9 ms, and the
-  animation-skip variant raised p95 wall; the revert is `075f98da38`. The warm TV breakdown
-  before the Tizen defaults (fixed 12-key D-pad sequence, 58 frames, after
-  chunking/yield/lazy-init) was:
-  - wall median 29.4 ms, p95 57.3 ms, max 59.7 ms (target <=16.7 p95 not yet met);
-  - `runtime_ms` median 11.4 / p95 20.9 (app poll/layout/paint/motion);
-  - `prepare_ms` median 9.2 / p95 13.3 (damage planning + drawable/upload prep);
-  - `render_ms` median 2.6 / p95 4.4; `submit_ms` median 4.5 / p95 24.1;
-  - backend `exec_ms` median 2.2 / p95 17.6; `blit_ms` median 0.3 / p95 21.3 (GPU sync);
-    lock wait p95 0.03 ms; 0 shader compiles.
-  Warm-launch median frame was 12.2 ms wall, with `runtime_ms` median 8.7 ms and
-  `prepare_ms` median 0.4 ms; startup spikes are image/font/network loading (no compiles).
-  Host `cargo test -p rune --lib --features gles render::` still has only the known baseline
-  failures; `scripts/check.sh` and TPK build are the acceptance gates.
-- **Tizen defaults and final S90C result (2026-12-18).** Embedded `runefin-tizen` now defaults
-  Tizen to `RUNE_WHOLE_FRAMES=1` (skips per-frame retained-damage planning, whole dirty frames
-  still only on input/timer/paint changes) and to Reduced motion when the viewer has not chosen
-  a setting (`state.config.reduce_motion.is_none()`); background/ambient animations stay off
-  the interaction path and Settings can still turn motion back on. Stage profiling via
-  `on_frame_stage` (warm run in profile log) shows the remaining key-frame cost is Rune CPU
-  paint/commit: View ~2.3 ms, Apply ~2.4 ms, Commit inclusive ~7.2 ms, Paint ~1.8 ms, runtime
-  ~10.3 ms; render ~1-3 ms and submit ~2 ms. With these Tizen defaults, a warm 12-key D-pad
-  sequence (24 frames including idle ticks) measured: **wall median 8.1 ms, p95 16.1 ms, max
-  17.0 ms**; **1 pass, 31 draws, 13 programs, 107 state changes, 0 temp FBOs/textures/copies,
-  exec median 1.25 ms, blit 0.30 ms, swap 0.28 ms, lock wait 0.02 ms, compiles 0** per key
-  frame. A cold first interaction right after install still has image-upload/first-paint spikes
-  (p95 ~32 ms on the same sequence while images load); warm steady interaction meets the plan's
-  p95 <=16.7 ms and no frame >32 ms targets.
-- **Remaining before P7:** warm steady interaction now meets the p95 and max wall targets, but
-  the cold first interaction after install can still spike (~48 ms worst in the sequence while
-  image/text caches populate and uploads run), and startup first-frame/phase spikes remain;
-  reduce first-paint/image cold-path work (or prewarm images without blocking interaction)
-  before calling the frame budget fully sealed. AVPlay playback, suspend/resume, and a visual
-  TV screenshot pass also remain to be re-tested after these backend changes.
+  and `GlesTextureInner` lazily zero-initializes missing mip levels on first sampling,
+  LoadOp::Load, copy or partial upload while marking full-level uploads/render clears
+  initialized; buffer zeroing uses the shared block. Large worker uploads are chunked (128 KiB
+  texture bands with a 2 ms off-UI-thread throttle between lock holds, 256 KiB buffer chunks)
+  and present/exec lock waits are profiled separately. In the app, decoded cached artwork calls
+  `Pixels::warm()` so GPU upload starts on Rune's upload worker before a rail reveals it.
+  `lazy_texture_initialization_zeros_unwritten_pixels_and_chunks_large_uploads` passes. TV
+  upload frames: lazy-init removed the 15-45 ms texture-creation clear stalls; worker lock waits
+  in steady interaction frames are ~0.01-0.05 ms.
+- **P5 renderer fast paths and Tizen paint — landed.** `TvPaint::t_soft_scrim` on `tizen`
+  uses the flat `t_scrim` fill (no two-stop gradient splitting pinned runs);
+  `gl_image_fast_wgsl` adds the GLES single-tap sRGB opaque branch to `image_fast` when
+  `RUNE_GL_SRGB_IMAGE_FAST` is set (pure transform test passes). Tizen cards drop the
+  `clip_rounded` wrapper, inset edge/base outline, hover sheen, motion/animated-change tracks
+  and focus scale; the rounded image shader draws the poster radius and a static white outline
+  child marks focus. Card titles are single-line truncated, the root `focus_glow` is skipped,
+  cast is capped at 10 with a memoized direct 76 pt rounded portrait button, and Similar is
+  capped at 8. Cached Home artwork requests are deferred when startup opens a saved
+  library/detail/live screen, and Home load completions now refresh only the current route's
+  images; this removed the cached Home poster burst that previously evicted the Similar rail's
+  textures. The Similar reveal now paints in ~18-25 ms with zero alias copies/uploads and
+  horizontal moves measure ~10-15 ms. Fixed-sequence key frames: **1 pass, 21-39 draws across
+  the detail sections (30-31 on the steady home/detail frames), 13-15/38 programs, 0 temp
+  FBOs/textures/copies/uploads, compiles=0**.
+- **P6 CPU frame pipeline and Tizen host — landed.** Embedded `FrameSummary`/`EmbedFrame`
+  phase timing and Rune stage callbacks measure the hot path. `runefin-tizen` now defaults the
+  Tizen env to `RUNE_WHOLE_FRAMES=1` (skip per-frame damage planning, still only drawing on
+  input/timer/paint changes), `RUNE_SCROLL_PIXEL_SNAP=1` (stable whole-pixel scroll phase for
+  PaintKeep), `RUNE_PAINT_TEXT_FILL_BUDGET_US=1500` and
+  `RUNE_TEXT_PREFETCH_VIEWPORTS=8.0` (bounded synchronous text shaping plus background glyph
+  prefetch). The host keeps Reduce Transparency on for Tizen and defaults Reduced motion only
+  when the viewer has not chosen a setting (`state.config.reduce_motion.is_none()`); Settings
+  still turns motion back on. Animation pacing uses the shell timer 16.667 ms after a frame so
+  the TV's deferred EGL buffer wait stays between frames, key releases mark dirty only when
+  `key_up` actually changed the UI, and Detail vertical navigation uses
+  `scroll_into_view` instead of recentring the whole page. AVPlay controls (pause/play, seek,
+  rate, volume/mute, audio-track select) are queued FIFO on an `avplay-controls` worker and
+  position/duration are cached atomically and refreshed on that worker every 100 ms, so AVPlay
+  calls no longer hold the UI frame; Drop sends a wake message so teardown joins promptly.
+  `scripts/check.sh` passes (guardrails, fmt, clippy `-D warnings`, `jellyfin-api` 54,
+  `seerr-api` 25, `runefin` 522 / 27 ignored, `runefin-tizen` 3, release build);
+  `cargo check -p runefin-web --target wasm32-unknown-unknown` passes.
+- **Final S90C result (2026-12-18).** On the official Tizen TPK the fixed D-pad sequence
+  (`Up x4, Down x4, Right x3, Left, Down, Right, Left`) over its 14 steady key frames (after
+  the first settling key) measured on the final pin: **wall median 13.73 ms, p95 14.57 ms,
+  max 26.78 ms** (last 14: median 13.87 ms, p95 14.57 ms, max 26.78 ms). An earlier run of
+  the same backend measured **median 11.65 ms, p95 15.35 ms, max 18.44 ms** (including the
+  settling key: median 11.72 ms, p95 16.29 ms, max 18.44 ms); earlier runs measured p95
+  13.5/15.7 ms and max 22.2-22.4 ms. Backend profile per key frame: **1 pass, 21-39 draws
+  across the detail sections, 13-15/38 programs, exec ~1-3 ms, blit 0.19-0.38 ms, swap
+  0.19-1.4 ms, lock wait <=0.05 ms, 0 temp FBOs/textures/copies/uploads, compiles 0**.
+  Host frame phases on those frames: runtime ~7-14 ms, prepare ~0.1 ms, render ~1-4 ms,
+  submit ~2-4 ms.
+- **TV verification and remaining gaps.** The final TPK built with
+  `packaging/tizen-native/build-shell.sh arm`, installed and launched on the S90C with
+  `rn-tizen install --launch`; logs show no GL/EGL errors or panics. AVPlay playback from
+  Detail, pause/resume, Left/Right seek, Up/Down volume/OSD and OSD auto-hide were exercised;
+  steady player frames are ~2-4 ms wall, seek ~2.4 ms, and warm OSD/pause frames <=~7.4 ms.
+  Suspend/resume was exercised by foregrounding Internet and relaunching Runefin: no frames
+  were drawn while paused and the surface resumed with AVPlay still active. P7 visual polish
+  has not started. Cold launch/first interaction after install still spikes (60-139 ms startup
+  frames while network/artwork warm), the first OSD reveal after starting playback reached
+  ~33 ms in one earlier cold run (<=~13 ms in the final check), and reattaching the surface
+  after suspend hit a one-off ~152-207 ms present wait;
+  no TV screen-capture endpoint was available, so visual verification used the committed core
+  snapshots plus a full `scripts/snapshots.sh --all` pass (156 scenes) and code/path checks.
