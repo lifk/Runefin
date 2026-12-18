@@ -56,11 +56,6 @@ debug = 1
 
 # Rune is pinned to one rev: it is pre-1.0 and its `dev` branch moves ~100 commits a day.
 # Bump deliberately, one commit, and rerun `scripts/snapshots.sh` before and after.
-# https://github.com/anomalyco/rune/commit/f5def6d4f9259580cbbd6472498e4de6b4d754b6
+# Fork branch clean/2026-12-18 adds the direct EGL/GLES backend at
+# https://github.com/lifk/rune/commit/6007bf66d9ba60cd63b0108e11656e706baf0113
 
-# Rune's vendored crates: its workspace patches these crates to its own copies, and a downstream
-# workspace must list the same patch set at the same fork rev. See the fork's root Cargo.toml.
-[patch.crates-io]
-wgpu = { git = "https://github.com/lifk/rune", rev = "ec2f6e8d31f68ac23cdd49c4e60d1295ac47b5dc" }
-wgpu-hal = { git = "https://github.com/lifk/rune", rev = "ec2f6e8d31f68ac23cdd49c4e60d1295ac47b5dc" }
-naga = { git = "https://github.com/lifk/rune", rev = "ec2f6e8d31f68ac23cdd49c4e60d1295ac47b5dc" }

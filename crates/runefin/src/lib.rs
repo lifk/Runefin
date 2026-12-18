@@ -5999,7 +5999,7 @@ mod tests {
     /// text inside; an icon-only button or a bare press area is silent without a name.
     #[test]
     fn every_screen_names_every_control() {
-        fn walk(node: &serde_json::Value, out: &mut Vec<String>) {
+        fn walk(node: &JsonValue, out: &mut Vec<String>) {
             if let Some(role) = node["role"].as_str() {
                 let interactive = matches!(
                     role,
@@ -6109,7 +6109,8 @@ mod tests {
         );
     }
 
-    fn find_key<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    use rune::rune_json::Value as JsonValue;
+    fn find_key<'a>(node: &'a JsonValue, key: &str) -> Option<&'a JsonValue> {
         if node["key"].as_str() == Some(key) {
             return Some(node);
         }
@@ -6152,7 +6153,7 @@ mod tests {
         assert!(rt.state.next_up_announced);
     }
 
-    fn find_role<'a>(node: &'a serde_json::Value, role: &str) -> Option<&'a serde_json::Value> {
+    fn find_role<'a>(node: &'a JsonValue, role: &str) -> Option<&'a JsonValue> {
         if node["role"].as_str() == Some(role) {
             return Some(node);
         }
@@ -6161,7 +6162,6 @@ mod tests {
             .iter()
             .find_map(|child| find_role(child, role))
     }
-
     #[test]
     fn a_card_hands_the_detail_its_own_shared_id() {
         // Home can show one series in two rails. The card names its shared id by rail, and the
