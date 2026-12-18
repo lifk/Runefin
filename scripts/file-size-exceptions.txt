@@ -12,4 +12,4 @@ crates/runefin/src/screens/settings.rs 1955
 crates/runefin/src/state/in_app_state.rs 4049
 crates/runefin/src/state.rs 5638
 crates/runefin/src/state/seerr_state.rs 1723
-crates/runefin/src/tv_focus.rs 2179
+crates/runefin/src/tv_focus.rs 2196

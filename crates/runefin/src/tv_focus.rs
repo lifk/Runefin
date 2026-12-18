@@ -37,6 +37,12 @@ pub fn owns_screen(s: &State) -> bool {
     if !s.is_signed_in() {
         return s.big_screen;
     }
+    // While the player is up its hidden OSD must not inherit ownership from the route beneath
+    // it: a direction key then falls through to on_key, which reveals the OSD and acts on the
+    // player instead of being swallowed by the router.
+    if s.in_app.is_some() {
+        return s.osd_visible;
+    }
     matches!(
         s.route,
         Route::Home
@@ -51,7 +57,7 @@ pub fn owns_screen(s: &State) -> bool {
             | Route::Downloads
             | Route::Settings
             | Route::Libraries
-    ) || (s.in_app.is_some() && s.osd_visible)
+    )
 }
 
 /// The key a direction should focus, or `None` when the edge is reached and nothing should move.
@@ -2141,6 +2147,17 @@ mod tests {
             step(&state, Some("in-app-pause"), TvAction::Right).as_deref(),
             Some("in-app-forward-10")
         );
+    }
+
+    #[test]
+    fn hidden_player_osd_does_not_let_the_underlying_route_own_directions() {
+        let mut state = home();
+        state.in_app = Some(crate::demo::in_app());
+        state.osd_visible = false;
+        assert!(!owns_screen(&state));
+        assert_eq!(step(&state, Some("in-app-seek"), TvAction::Right), None);
+        state.osd_visible = true;
+        assert!(owns_screen(&state));
     }
 }
 
