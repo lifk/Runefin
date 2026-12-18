@@ -396,9 +396,40 @@ swapchain presentation and left visual polish (P7) untouched.
   steady player frames are ~2-4 ms wall, seek ~2.4 ms, and warm OSD/pause frames <=~7.4 ms.
   Suspend/resume was exercised by foregrounding Internet and relaunching Runefin: no frames
   were drawn while paused and the surface resumed with AVPlay still active. P7 visual polish
-  has not started. Cold launch/first interaction after install still spikes (60-139 ms startup
+  landed afterward (below). Cold launch/first interaction after install still spikes (60-139 ms startup
   frames while network/artwork warm), the first OSD reveal after starting playback reached
   ~33 ms in one earlier cold run (<=~13 ms in the final check), and reattaching the surface
   after suspend hit a one-off ~152-207 ms present wait;
   no TV screen-capture endpoint was available, so visual verification used the committed core
   snapshots plus a full `scripts/snapshots.sh --all` pass (156 scenes) and code/path checks.
+
+### P7 — Visual detail polish (2026-12-18)
+
+Landed on the direct-GLES pin without changing the P0-P6 backend or adding any paint pass:
+
+- **Card and overlay edges.** Tizen-focused cards use one fully inset 2 pt stroke on the
+  rounded poster itself (`tv_focus_edge`): vertical cards, Home wide cards and Seerr discover
+  cards. This replaces the old partial-outside outline that was cut at the art edge and adds
+  the missing highlights on wide/discover cards; cast portraits use an inset focus ring.
+  Missing-art placeholders on Tizen cards are rounded to the same 10 pt radius as the image
+  shader, and card progress is an inset 3 pt rounded track/pill that cannot spill past rounded
+  corners. Wide-card title/meta stay white over the dark image scrim in light mode, selected
+  checks use `on_accent`, and playlist editing reserves badge space for the Remove control.
+- **No ghost layers without blur.** Frosted panels (shortcuts, card menu, preplay/player
+  panels), the toast and the nav rail use opaque `card`/`bg` on Tizen and skip backdrop blur;
+  compact frosted pills use a 92% card tint. The page underneath can no longer read through
+  panels on the S90C where Reduce Transparency removes blur.
+- **Verification.** `scripts/check.sh` passes (guardrails, fmt, clippy `-D warnings`,
+  `jellyfin-api` 54, `seerr-api` 25, `runefin` 523 / 27 ignored, `runefin-tizen` 3, release
+  build); `cargo check -p runefin --features tizen --all-targets` and the wasm check pass.
+  `scripts/snapshots.sh` updates `home`, `home-big`, `focus-card-big` and
+  `rail-focus-big` for the intended card/focus changes; `scripts/snapshots.sh --all` renders
+  all 156 scenes, and Tizen-feature renders were inspected across cards, shelves, search,
+  playlist edit, detail, Seerr, shortcuts and modal panels.
+- **S90C.** The rebuilt arm TPK installs and launches with no native error log. Repeated fixed
+  D-pad sequence runs on the detail page measured median 13.33-14.55 ms per key frame (max
+  19.76-24.84 ms), 1 pass, 30-39 draws, zero temporary FBOs/textures/copies/uploads and
+  `compiles=0`. Residual first-reveal section paint spikes kept the second-largest/p95 key
+  frame at 16.8-19.6 ms in some runs (slightly over 16.7 ms, still under the 32 ms max gate)
+  with the same draw/resource counts as P0-P6. No TV screenshot endpoint remains available;
+  the device check used the launch/error log, fixed key sequence and backend profile logs.

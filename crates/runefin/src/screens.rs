@@ -220,8 +220,12 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
                                 .springs(theme::motion::TOAST_PAIR),
                         )
                         .motion(theme::motion::TOAST)
-                        .backdrop_blur(14.0)
-                        .fill(theme::colors().card.alpha(0.68))
+                        .backdrop_blur(if cfg!(feature = "tizen") { 0.0 } else { 14.0 })
+                        .fill(if cfg!(feature = "tizen") {
+                            theme::colors().card
+                        } else {
+                            theme::colors().card.alpha(0.68)
+                        })
                         .t_gradient(Color::WHITE.alpha(0.06), Color::TRANSPARENT)
                         .outline(1.0, 0.0, Color::WHITE.alpha(0.10))
                         .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
@@ -1238,8 +1242,12 @@ fn nav_rail(s: &State, t: &tok::Theme, expanded: bool) -> El {
         .absolute(0.0, 0.0)
         .w(width)
         .h_full()
-        .backdrop_blur(18.0)
-        .fill(t.bg.alpha(0.78))
+        .backdrop_blur(if cfg!(feature = "tizen") { 0.0 } else { 18.0 })
+        .fill(if cfg!(feature = "tizen") {
+            t.bg
+        } else {
+            t.bg.alpha(0.78)
+        })
         .surface_sheen()
         .outline(1.0, 0.0, Color::WHITE.alpha(0.08))
         .motion(theme::motion::RAIL)
@@ -2010,13 +2018,13 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
                 .child(
                     text(title.clone())
                         .font(type_::label())
-                        .color(t.text)
+                        .color(Color::WHITE)
                         .max_lines(1),
                 )
                 .child(
                     text(meta)
                         .font(type_::caption())
-                        .color(t.text_secondary)
+                        .color(Color::WHITE.alpha(0.78))
                         .max_lines(1),
                 ),
         );
@@ -2025,6 +2033,9 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
             el().absolute(0.0, RESUME_H - 3.5)
                 .child(theme::progress_bar(RESUME_W, 3.5, watched)),
         );
+    }
+    if cfg!(feature = "tizen") && focused {
+        card = card.child(tv_focus_edge(10.0));
     }
     report_focused_rect(card, s, &card_key)
 }
@@ -2673,6 +2684,17 @@ fn report_focused_rect(el: El, s: &State, key: &str) -> El {
     })
 }
 
+/// The TV focus edge for a poster card: a fully inset stroke on the image itself. An outline
+/// with a positive or partial outward offset either sat outside the rounded art or was clipped
+/// against the card/rail edge; drawing the full width inside keeps all four corners intact.
+pub(super) fn tv_focus_edge(radius: f32) -> El {
+    el().absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .radius(radius)
+        .outline(theme::focus_width(), -theme::focus_width(), theme::ring())
+}
+
 pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
     // Home dedupes by series; a library lists the items it actually contains.
     let key_id = if rail == "library" || rail.starts_with("search-") {
@@ -2691,7 +2713,7 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
     let poster = if cfg!(feature = "tizen") {
         key.as_deref()
             .and_then(|key| poster_layers_radius(s, key, SurfaceFit::Fill, Some(10.0)))
-            .unwrap_or_else(|| placeholder(item, t))
+            .unwrap_or_else(|| placeholder(item, t).radius(10.0))
     } else {
         key.as_deref()
             .and_then(|key| poster_layers(s, key, SurfaceFit::Fill))
@@ -2743,13 +2765,7 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
     } else {
         poster_box = poster_box.child(poster);
         if focused {
-            poster_box = poster_box.child(
-                el().absolute(0.0, 0.0)
-                    .w_full()
-                    .h_full()
-                    .radius(10.0)
-                    .outline(2.0, -1.0, rune::Color::WHITE.alpha(0.62)),
-            );
+            poster_box = poster_box.child(tv_focus_edge(10.0));
         }
     }
     if !cfg!(feature = "tizen") {
@@ -3012,19 +3028,21 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
                     .color(rune::Color::WHITE.alpha(0.72)),
             );
         }
+        let badge_w = if s.playlist_editing && rail == "library" {
+            CARD_W - 48.0
+        } else {
+            CARD_W - 16.0
+        };
         poster_box = poster_box.child(
-            el().absolute(8.0, 8.0)
-                .w(CARD_W - 16.0)
-                .justify_end()
-                .child(
-                    row()
-                        .h(18.0)
-                        .px(6.0)
-                        .radius(5.0)
-                        .items_center()
-                        .fill(rune::Color::BLACK.alpha(0.55))
-                        .child(badges),
-                ),
+            el().absolute(8.0, 8.0).w(badge_w).justify_end().child(
+                row()
+                    .h(18.0)
+                    .px(6.0)
+                    .radius(5.0)
+                    .items_center()
+                    .fill(rune::Color::BLACK.alpha(0.55))
+                    .child(badges),
+            ),
         );
     }
     if s.library_selecting && rail == "library" {
@@ -3055,7 +3073,11 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
                 .child(
                     text(if chosen { "✓" } else { "+" })
                         .font(type_::caption())
-                        .color(if chosen { t.bg } else { rune::Color::WHITE }),
+                        .color(if chosen {
+                            theme::on_accent()
+                        } else {
+                            rune::Color::WHITE
+                        }),
                 )
                 .on_press(move |s: &mut State| s.toggle_library_selected(&id)),
         );
@@ -3080,11 +3102,19 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
     }
     let watched = crate::home::progress(item);
     if watched > 0.0 {
+        let track_w = CARD_W - 16.0;
         poster_box = poster_box.child(
-            el().absolute(0.0, CARD_H - 4.0)
-                .w(CARD_W * watched)
-                .h(4.0)
-                .fill(crate::theme::accent()),
+            el().absolute(8.0, CARD_H - 8.0)
+                .w(track_w)
+                .h(3.0)
+                .radius(1.5)
+                .fill(Color::WHITE.alpha(0.18))
+                .child(
+                    el().w((track_w * watched).max(3.0))
+                        .h(3.0)
+                        .radius(1.5)
+                        .fill(crate::theme::accent()),
+                ),
         );
     }
     let title = item.series_name.as_deref().unwrap_or(&item.name);

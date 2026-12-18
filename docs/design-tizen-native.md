@@ -222,13 +222,18 @@ display/window pair. The Tizen target uses that existing path rather than a new 
   layers disproportionately expensive: profiling the movie detail page measured ~90 ms for the
   Back pill's `backdrop_blur(12)` alone and ~24 ms for per-label `.blur(2.0)` shadows on
   animated redraws. The Tizen host always enables Rune's Reduce Transparency (dropping backdrop
-  blur passes at paint time), the `tizen` feature skips those blur layers, gives frosted panels
-  a stronger translucent fill, routes scrims to flat translucent fills, and gives
+  blur passes at paint time), the `tizen` feature skips those blur layers, uses the solid
+  `card`/`bg` surface for frosted panels, pills, the nav rail and the toast so the page cannot
+  read through without a blur, routes scrims to flat translucent fills, and gives
   `readable_text` a flat offset copy without a wrapper layer. Tizen cards drop the
   `clip_rounded` wrapper, decorative hover/sheen layers and motion/animated tracks, draw the
-  rounded poster through the image shader, use a static white focus outline and single-line
-  truncated titles, and skip the root focus glow/focus scale; cast portraits are capped at 10
-  and memoized, and Similar at 8. The host defaults Reduced motion on only when the viewer has
+  rounded poster through the image shader (rounded fallback placeholders and an inset 3 pt
+  progress pill match it), and single-line truncate titles; focus is a fully inset edge on the
+  rounded poster — for vertical cards, wide cards and Seerr discover cards — so rail viewports
+  and rounded corners never cut it, and the root focus glow/focus scale is skipped. Cast
+  portraits are capped at 10 and memoized with an inset focus ring, and Similar at 8; playlist
+  edit badges leave the top-right Remove control clear. Wide-card title/meta on image chrome
+  stay white in both themes because the scrim is always dark. The host defaults Reduced motion on only when the viewer has
   not chosen a setting (`state.config.reduce_motion.is_none()`); Settings → Reduced motion
   persists an explicit On/Off choice and `Cx::reduced_motion` lands springs immediately.
 - **Input.** The shell maps remote keys to the stable `RUNEFIN_TIZEN_KEY_*` constants; the
@@ -315,7 +320,7 @@ Measured on the S90C (1920x1080, 60 Hz surface, TV GLES, official arm TPK with f
   shadows, chip sheens and radial glows to no-ops on `tizen`, replaces scrim gradients with
   flat translucent fills (`t_scrim`, including `t_soft_scrim`), and uses a flat offset text
   shadow without the wrapper layer. Tizen cards, cast and Similar rails use the simplified
-  paint/caps described in §4.3.
+  paint/caps and inset focus edges described in §4.3.
 - **GLES backend fast paths.** State/attrib/uniform caching, pooled FBOs and cached view
   aliases; same-format mip sub-views of sampled-only textures bind directly with cached
   base/max levels (format reinterpret and render-attachment partial views copy an alias); lazy
@@ -518,7 +523,26 @@ the Rune feature set are reused.
   stay ~2-4 ms, while first OSD reveal and surface reattach still have one-off spikes. No TV
   screen-capture endpoint was available for pixel capture; visual checks used the committed
   core snapshots, the full `--all` render pass and code-path checks. Cold launch/first
-  interaction spikes remain open for the next pass, and P7 visual polish has not started.
+  interaction spikes remain open for the next pass.
+- **P7 visual detail polish (2026-12-18).** TV cards now draw a fully inset 2 pt focus edge on
+  the rounded poster itself (vertical cards, Home wide cards and Seerr discover cards), so
+  partial-outside strokes and parent/rail clipping can no longer cut or miss focus highlights.
+  Missing-art placeholders on Tizen cards use the same 10 pt radius as the image shader, card
+  progress is an inset rounded 3 pt track/pill instead of a square full-bleed edge, playlist
+  edit badges leave the top-right Remove control clear, the selected-card check uses
+  `on_accent`, cast focus rings are inset, and wide-card title/meta stay white on image chrome
+  in both themes. Tizen frosted panels (shortcuts, card menu, player panels, pills and toast) use
+  the solid card surface and skip backdrop blur, and the nav rail uses solid `bg` without blur,
+  so nothing ghosts through where the TV has no blur. `scripts/check.sh` passes (523 tests,
+  27 ignored; api 54; seerr 25; runefin-tizen 3; clippy/fmt/guardrails/release);
+  `cargo check -p runefin --features tizen --all-targets` passes; the core snapshots
+  `home`, `home-big`, `focus-card-big` and `rail-focus-big` are updated and all 156 scenes
+  render. The final arm TPK is installed and launched cleanly on the S90C (no native error log).
+  Repeated fixed D-pad sequence runs on the detail page measured median 13.33–14.55 ms per key
+  frame with max 19.76–24.84 ms, 1 pass, 30–39 draws, 0 temporary FBOs/textures/copies/uploads
+  and compiles=0. The residual first-reveal detail-section paint spikes still put the
+  second-largest/p95-frame in some runs at 16.8–19.6 ms (slightly over the 16.7 ms target
+  though under the 32 ms max gate), with the same pass/draw/resource counts as P0-P6.
 - **Known stale artifacts.** The fork-modified media `video.wgsl` has not been recompiled into
   the precompiled DXBC/Metal archives (`crates/rune-media-surface/shaders/dxbc/video.*.dxbc`,
   `dxbc_hash.rs`, `dxbc_table.rs`, `shaders/metal/video_native*.metallib`, `metal_table.rs`);
@@ -535,7 +559,9 @@ the Rune feature set are reused.
   controls/cached clock. Final S90C sequence on the final pin: wall median 13.73 ms / p95
   14.57 ms / max 26.78 ms (an earlier run: 11.65 / 15.35 / 18.44 ms), one pass, 21-39 draws
   across detail sections, zero temporary FBOs/textures/copies/uploads, `compiles=0`.
-  Remaining cold-start, first OSD reveal and suspend-reattach spikes are recorded in the plan.
+  The P7 polish pass keeps those draw/resource counts (see the P7 bullet above) and updates
+  the core card/focus snapshots; remaining cold-start, first-reveal paint, first OSD reveal and
+  suspend-reattach spikes are recorded in the plan.
 
 ## 12. References
 

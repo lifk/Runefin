@@ -180,7 +180,8 @@ adds collections, cast, extras and *More like this* below the episode list, and 
 sheet and each panel are focus groups so a remote can enter them. Back from a panel returns to
 the gear row that opened it, never to the page behind the picture. A vertical move glides the
 page to the new row instead of jumping, and a settings index chip moves the selector into the
-section it jumps to. On the timeline and the volume slider, focus is shown by the knob (larger,
+section it jumps to. A focused cast portrait rings the portrait itself with an inset stroke.
+On the timeline and the volume slider, focus is shown by the knob (larger,
 ringed, glowing) rather than a translucent band across the picture.
 
 **Player extras.** `,` / `.` step one frame and pause. The OSD marks an A–B loop as a coloured
@@ -401,6 +402,8 @@ metadata must stay legible on a bright poster, not just on a dark one.
 **Overlays.** The pre-play sheet, the still-watching and resume cards, the shortcuts sheet and the
 toast are glass too: `theme::elevation::frosted`, or a 14 pt blur under a 68 % tint for the toast.
 The scrim stays; the blur shows the page behind as colour, never as a readable second layer.
+On Tizen, where Reduce Transparency removes backdrop blur, frosted panels and the toast use the solid
+card surface so the page cannot read through them.
 
 **Light.** Progress bars carry a 1 px white top line, an accent glow and a 4 pt lit cap. A poster's
 hover adds a 45° sheen under its focus outline; watched and NEW badges have a 1 px rim; the LIVE dot
@@ -470,8 +473,10 @@ outline, the play/remove affordance and a soft halo — with no scale, no fill a
 halo is painted at the window root, outside any rail scroll clip, so all four sides survive. The
 focused card hands the window its drawn rect for as long as it holds focus: Rune reports a
 stationary element only on its first draw, so a card that kept the handler would never report
-again and the halo would stay gone after a sideways step in a rail with nothing to scroll. Other
-controls take the pointer's `t.hover` wash. The live channel tiles in Home's On now rail are
+again and the halo would stay gone after a sideways step in a rail with nothing to scroll. On
+Tizen, which skips the root halo, the focus edge is a 2 pt inset stroke on the rounded poster
+itself — cards, wide cards and Seerr discover cards alike — so a scroll viewport or rounded
+corner cannot cut it. Other controls take the pointer's `t.hover` wash. The live channel tiles in Home's On now rail are
 cards too, so they carry the wash and the halo. Focus reads like hover rather than a selection box. Return activation comes from
 `Cx::press_on_return`, which the view sets while Big Screen is on, so a CEC remote's Select/OK
 reaches the same control; the desk layout keeps Return for the window's default button. Desktop

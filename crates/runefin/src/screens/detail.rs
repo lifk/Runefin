@@ -2437,7 +2437,11 @@ fn cast(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
                     .radius(38.0)
                     .center()
                     .focusable(true)
-                    .focus_ring(theme::focus_width() + 1.0, 0.0, theme::ring())
+                    .focus_ring(
+                        theme::focus_width() + 1.0,
+                        -(theme::focus_width() + 1.0),
+                        theme::ring(),
+                    )
                     .press_scale(0.97)
                     .cursor(rune::Cursor::Pointer)
                     .label(person.name.clone())
@@ -2470,7 +2474,11 @@ fn cast(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
                     .hover(t.hover)
                     .motion(crate::theme::motion::CONTROL)
                     .focusable(true)
-                    .focus_ring(theme::focus_width() + 1.0, 0.0, theme::ring())
+                    .focus_ring(
+                        theme::focus_width() + 1.0,
+                        -(theme::focus_width() + 1.0),
+                        theme::ring(),
+                    )
                     .press_scale(0.97)
                     .cursor(rune::Cursor::Pointer)
                     .label(person.name.clone())

@@ -724,7 +724,9 @@ pub mod elevation {
     /// one frame, so frost the open panel and the control bar, not every menu.
     pub fn frosted(el: El, t: &Theme) -> El {
         let fill = if cfg!(feature = "tizen") {
-            t.card.alpha(0.72)
+            // Tizen has no backdrop blur: a translucent fill would let the page underneath read
+            // through as a readable second layer, so panels use the solid card surface.
+            t.card
         } else {
             t.card.alpha(0.52)
         };
@@ -744,10 +746,10 @@ pub mod elevation {
 
     /// A compact frosted glass pill for hero/detail overlays (1–2 per screen max).
     pub fn frosted_pill(el: El, t: &Theme) -> El {
-        let base = if super::is_light() {
+        let base = if cfg!(feature = "tizen") {
+            t.card.alpha(0.92)
+        } else if super::is_light() {
             t.card.alpha(0.82)
-        } else if cfg!(feature = "tizen") {
-            t.card.alpha(0.72)
         } else {
             Color::WHITE.alpha(0.11)
         };

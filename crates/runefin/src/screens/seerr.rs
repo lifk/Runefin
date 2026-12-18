@@ -623,6 +623,7 @@ pub(super) fn discover_card(item: &seerr_api::DiscoverItem, s: &State, t: &tok::
         .map(|info| info.media_status())
         .unwrap_or(seerr_api::MediaStatus::Unknown);
     let card_key = format!("seerr-card-{}-{}", item.media_type, item.id);
+    let focused = s.focused_key.as_deref() == Some(card_key.as_str());
     col()
         .key(card_key.clone())
         .role("button")
@@ -654,6 +655,7 @@ pub(super) fn discover_card(item: &seerr_api::DiscoverItem, s: &State, t: &tok::
                     (state != seerr_api::MediaStatus::Unknown)
                         .then(|| el().absolute(8.0, 8.0).child(status_chip(state, t))),
                 )
+                .children((cfg!(feature = "tizen") && focused).then(|| super::tv_focus_edge(10.0)))
         })
         .child(
             text(item.title().to_string())
