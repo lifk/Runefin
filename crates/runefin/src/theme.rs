@@ -392,12 +392,9 @@ impl TvPaint for El {
 
     fn t_soft_scrim(self, angle: f32, stops: impl AsRef<[(f32, Color)]>) -> El {
         if cfg!(feature = "tizen") {
-            let stops = stops.as_ref();
-            if stops.len() > 2
-                && let (Some(first), Some(last)) = (stops.first(), stops.last())
-            {
-                return self.linear_gradient(angle, [*first, *last]);
-            }
+            // A multi-stop gradient shifts the Tizen UI off the pinned rect/image pipelines;
+            // keep the scrim as the same flat translucent fill as t_scrim on TV.
+            return self.t_scrim(angle, stops);
         }
         self.linear_gradient(angle, stops)
     }
