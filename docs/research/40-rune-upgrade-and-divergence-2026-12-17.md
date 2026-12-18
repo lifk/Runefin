@@ -2,7 +2,7 @@
 
 > **Update (2026-12-18):** resolved by merging upstream `fe288ae75d` as `3b2486b347` on
 > `clean/2026-12-18` and adding a first-party direct EGL/GLES backend in `rune-gpu` (follow-up
-> `6007bf66d9`). Runefin is pinned at `6007bf66d9ba60cd63b0108e11656e706baf0113`. The original
+> `6007bf66d9`). Runefin is pinned at `075f98da38e3a242c0bb1a879a37984623437553` (after the 2026-12-18 P0-P6 optimization pass). The original
 > analysis below is kept as the decision record; see "Resolution" at the end.
 
 Follow-up to `docs/research/38-rune-upstream-community-review-2026-12-15.md` and the Tizen
@@ -211,7 +211,7 @@ Upstream `fe288ae75d` is merged into the fork as `3b2486b347` on `clean/2026-12-
 (1,064 commits after `c7fd356877`), with a new first-party EGL/GLES backend instead of the
 retired wgpu stack. Follow-up `6007bf66d9` makes `rune/test-support` forward
 `rune-runtime/test-helpers` for downstream tests. Runefin pins
-`6007bf66d9ba60cd63b0108e11656e706baf0113`, drops the old `[patch.crates-io]` lines, and
+`075f98da38e3a242c0bb1a879a37984623437553` (latest optimization commit; `6007bf66d9` was the migration pin), drops the old `[patch.crates-io]` lines, and
 enables the new upstream gates on its Rune dependency: `uber-shaders`, `layer-effects`,
 `partial-damage`, `retained-paint`, `desktop-shell`, `animated`, `svg-raster`, `text-edit`,
 `virtual-list`, plus `rune/gles` on the Tizen feature. Runefin's tests also need a
@@ -253,3 +253,14 @@ new upstream API).
   or the Metal `video_native*.metallib` + `metal_table.rs`; regeneration needs Windows FXC /
   macOS Metal. This is the known `dxbc_archive_tests`/metallib freshness caveat and does not
   affect Tizen AVPlay playback.
+- **Next pass.** The direct backend's ordered optimization plan is
+  `docs/plans/2026-12-18-gles-backend-optimization.md` (re-baseline measurement first, then GL
+  state/allocation/FBO caching, presentation, uploads, shader caches, renderer fast paths, CPU
+  runtime and visual polish).
+
+- **Optimization pass (2026-12-18, P0-P6).** Follow-up fork commits through
+  `075f98da38e3a242c0bb1a879a37984623437553` add the backend profiling counters, state/FBO/
+  alias caching, lazy texture zero-init, chunked worker uploads with yields, Naga module reuse
+  and disk `glProgramBinary` caching, embedded frame phase timing, and the Tizen flat soft-scrim
+  / GLES ImageFast shader transform. Runefin pins the new rev; TV verification and remaining
+  CPU/GPU budget gaps are recorded in `docs/plans/2026-12-18-gles-backend-optimization.md`.

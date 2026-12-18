@@ -1,12 +1,14 @@
 # Runefin on Tizen TV — native target design
 
 Status: **Direct first-party EGL/GLES backend landed on the upstream `fe288ae75d` merge (fork
-`clean/2026-12-18`, Runefin pin `6007bf66d9`); the S90C installs, launches, renders and accepts
+`clean/2026-12-18`, Runefin pin `075f98da38`); the S90C installs, launches, renders and accepts
 D-pad input with no errors in the log, and host checks pass. Frame pacing is still being tuned:
 the earlier detail-page measurements (~65–115 ms) predate the migration and need re-measuring;
 the 2026-12-18 S90C smoke measured 17.8 ms mean over a 12-frame key sample (10.6–31.2 ms) and
-AVPlay was not re-tested in that pass.** The target S90C reports `armv7l`, so the 32-bit `arm`
-probe and build come first. Nothing here changes the shipping web or desktop targets.
+AVPlay was not re-tested in that pass. The ordered backend optimization plan starts with a
+re-baseline on the direct backend: `docs/plans/2026-12-18-gles-backend-optimization.md`.** The
+target S90C reports `armv7l`, so the 32-bit `arm` probe and build come first. Nothing here changes
+the shipping web or desktop targets.
 
 Date: 2026-12-10
 Target: Samsung Tizen 9.0 TVs from 2021 on; first device `TQ77S93CATXXC` (S90C 77").
@@ -184,13 +186,16 @@ display/window pair. The Tizen target uses that existing path rather than a new 
   and blits with reversed Y into the EGL window at present. Compute pipelines and external
   textures are intentionally unimplemented: the Tizen app uses AVPlay's video plane behind a
   transparent hole. The fork GL fast paths (`RUNE_GL_SRGB_IMAGE_FAST`,
-  `RUNE_GL_HOT_PIPELINES`) are carried by the render side.
+  `RUNE_GL_HOT_PIPELINES`) are carried by the render side. Owning the backend also exposes the
+  next optimization levers directly (state/FBO/alias caching, direct presentation, zero-init and
+  upload paths, compiled-program caching, and specialized hot pipelines); see
+  `docs/plans/2026-12-18-gles-backend-optimization.md`.
 - **Fork pin (2026-12-18).** Upstream retired the vendored wgpu/wgpu-hal/naga stack and moved to
   direct Metal/DX12/Vulkan/WebGPU backends. The fork now merges upstream `fe288ae75d` as
   `3b2486b347` on `clean/2026-12-18` and adds this direct GLES backend (plus `6007bf66d9` so
   downstream `rune/test-support` forwards `rune-runtime/test-helpers`). Runefin pins
-  `6007bf66d9ba60cd63b0108e11656e706baf0113`, drops the old `[patch.crates-io]` wgpu/wgpu-hal/
-  naga entries, and enables the new upstream gates on its Rune dependency (`uber-shaders`,
+  `075f98da38e3a242c0bb1a879a37984623437553` after the backend optimization pass, drops the old
+  `[patch.crates-io]` wgpu/wgpu-hal/naga entries, and enables the new upstream gates on its Rune dependency (`uber-shaders`,
   `layer-effects`, `partial-damage`, `retained-paint`, `desktop-shell`, `animated`,
   `svg-raster`, `text-edit`, `virtual-list`, plus `rune/gles` on Tizen). See
   `docs/research/40-rune-upgrade-and-divergence-2026-12-17.md`.
@@ -277,7 +282,11 @@ and starts in under a second, with no server transcode.
 - D-pad: no frame over 32 ms; 60 fps at rest.
 
 Measured on the S90C (1920×1080, 60 Hz surface, TV GLES). The items below were recorded before
-the 2026-12-18 direct-GLES migration unless noted; re-measure on the new backend:
+the 2026-12-18 direct-GLES migration unless noted; re-measure on the new backend before relying
+on the numbers. The ordered direct-backend optimization plan is
+`docs/plans/2026-12-18-gles-backend-optimization.md`: measurement harness first, then GL state/
+allocation/FBO caching, presentation, zero-init/upload and shader caches, renderer fast paths,
+CPU frame cost, and visual quality only with measured headroom.
 
 - **Tizen paint budget.** `theme::TvPaint` routes box shadows, chip sheens and radial glows to
   no-ops on the `tizen` feature and replaces scrim gradients with flat translucent fills
@@ -478,11 +487,25 @@ the Rune feature set are reused.
   regenerating them needs Windows FXC / macOS Metal. Tizen's AVPlay path does not use those
   artifacts. Compute pipelines and external texture bindings are intentional GLES-backend
   stubs (Runefin Tizen draws AVPlay behind a transparent hole).
+- **Optimization pass (2026-12-18, P0-P6).** Fork commits through `075f98da38` add backend
+  profiling counters (`RUNE_GLES_PROFILE`), GL state/attrib/uniform caching, pooled FBOs and
+  cached view aliases, lazy per-level texture zero-initialization, chunked/yielding worker
+  uploads, Naga module reuse plus disk `glProgramBinary` program caching, embedded frame phase
+  timing, and the Tizen flat soft-scrim + GLES single-tap ImageFast shader transform. S90C warm
+  relaunch/interaction runs show `compiles=0`, steady frames with 0 temporary FBOs/textures,
+  ~0.2-0.4 ms present/swap CPU, and median 29.4 ms / p95 57.3 ms interaction wall time (CPU
+  runtime ~11.4 ms + damage prep ~9.2 ms + GPU blit/exec remain above the 16.7 ms p95 target).
+  Full details, measurements and remaining gap are in
+  `docs/plans/2026-12-18-gles-backend-optimization.md`; the 2026-12-18 TV pass still does not
+  include AVPlay playback, suspend/resume or a visual screenshot review.
 
 ## 12. References
 
 - `docs/research/36-tizen-9-packaging-2026-12-08.md` §7a–7c — the TV measurements, the
   .NET/EFL spike, the exact build/sign recipe and its traps.
+- `docs/plans/2026-12-18-gles-backend-optimization.md` — the ordered optimization plan for the
+  direct GLES backend (measurement harness, caching/presentation/shader/upload workstreams,
+  renderer fast paths and visual-quality gates).
 - `docs/design.md` — the app contract; `docs/engineering.md` §8 — the web build and its
   measured limits.
 - Rune `crates/rune/src/platform/embed.rs` — the host-owned-window frame host this design
