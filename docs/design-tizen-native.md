@@ -291,9 +291,11 @@ and starts in under a second, with no server transcode.
   no alpha compositing mode. On the S90C the EGL config initially reported only `Opaque`; Rune
   fork `8b1f57f99` exposes `PreMultiplied` when the selected config carries an alpha channel, and
   the video plane is now visible behind the OSD at the reported ROI.
-- Text subtitles stay Rune's overlay (as web); image subtitles (PGS/VobSub) use AVPlay's
-  subtitle support if the TV exposes it, otherwise the track is listed with the existing
-  "desktop app" explanation.
+- Text subtitles stay Rune's overlay (as web); image subtitles (PGS/VobSub) are declared
+  `External` in the shared native device profile so the server does not burn them in and force
+  a transcode. On desktop they are extracted with ffmpeg and decoded in-process; on Tizen they
+  still need AVPlay/on-device extraction support (otherwise the track fails with the existing
+  explanation).
 - Playback reporting is unchanged: the app still sends start/progress/stopped with the final
   position; the position comes from AVPlay.
 - The OSD, next-up card and all panels stay Rune, drawn over the video plane.
@@ -321,6 +323,18 @@ Measured on the S90C (1920x1080, 60 Hz surface, TV GLES, official arm TPK with f
   flat translucent fills (`t_scrim`, including `t_soft_scrim`), and uses a flat offset text
   shadow without the wrapper layer. Tizen cards, cast and Similar rails use the simplified
   paint/caps and inset focus edges described in §4.3.
+- **Native playback profile (2026-12-18).** `Client::device_profile()` now advertises
+  Dolby Vision files with an HDR10/SDR/HLG base layer for direct play (only plain `DOVI`
+  without a compatible base layer stays transcoded), declares image subtitle formats
+  `External`, raises the LAN bitrate cap to 1 Gbps, and adds VC-1, PCM, MOV/M2TS/MPEG-TS
+  containers and `mov_text`/VTT subtitles. On the home server's 414-movie PlaybackInfo check
+  the first 200 moved from 134 DirectPlay / 66 Transcode to 198 / 2; across all 414 the new
+  profile gives **409 DirectPlay / 5 Transcode**. The remaining five are plain `DOVI` profile 5
+  (three, expected), one item with no media metadata, and one Blu-ray folder rip. Verified on
+  the S90C:
+  a Dolby Vision MKV (`DOVIWithHDR10`) and MP4 (`DOVIWithHDR10Plus`) both played as
+  `DirectPlay` with advancing position and no error log. The OSD Why line now surfaces the
+  server's `TranscodeReasons` when present.
 - **GLES backend fast paths.** State/attrib/uniform caching, pooled FBOs and cached view
   aliases; same-format mip sub-views of sampled-only textures bind directly with cached
   base/max levels (format reinterpret and render-attachment partial views copy an alias); lazy
@@ -506,7 +520,7 @@ the Rune feature set are reused.
   backdrop blur sampling another mip of an attached render target) were fixed in `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1`;
   no GLES-specific failure remains.
 - **Runefin app checks.** `scripts/check.sh` passes: guardrails, formatting, clippy `-D
-  warnings`, `jellyfin-api` 54 passed, `seerr-api` 25 passed, `runefin` 523 passed / 27
+  warnings`, `jellyfin-api` 55 passed, `seerr-api` 25 passed, `runefin` 524 passed / 27
   ignored, `runefin-tizen` 3 passed, and optimized host `cargo build --release -p runefin`.
   `cargo check -p runefin-web --target wasm32-unknown-unknown` passes.
   `scripts/snapshots.sh` rewrites the core PNGs with intended changes (focus-scale removal
@@ -533,8 +547,8 @@ the Rune feature set are reused.
   `on_accent`, cast focus rings are inset, and wide-card title/meta stay white on image chrome
   in both themes. Tizen frosted panels (shortcuts, card menu, player panels, pills and toast) use
   the solid card surface and skip backdrop blur, and the nav rail uses solid `bg` without blur,
-  so nothing ghosts through where the TV has no blur. `scripts/check.sh` passes (523 tests,
-  27 ignored; api 54; seerr 25; runefin-tizen 3; clippy/fmt/guardrails/release);
+  so nothing ghosts through where the TV has no blur. `scripts/check.sh` passes (524 tests,
+  27 ignored; api 55; seerr 25; runefin-tizen 3; clippy/fmt/guardrails/release);
   `cargo check -p runefin --features tizen --all-targets` passes; the core snapshots
   `home`, `home-big`, `focus-card-big` and `rail-focus-big` are updated and all 156 scenes
   render. The final arm TPK is installed and launched cleanly on the S90C (no native error log).

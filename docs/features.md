@@ -253,8 +253,11 @@ separate window. `scripts/check.sh` builds it; the player's contract is
   from the streams and `DateCreated`.
 - **Playback negotiation**: `POST /Items/{id}/PlaybackInfo` with a device profile; direct play is
   the default, a bitrate cap or unsupported stream uses DirectStream/Transcode, and reports carry
-  the method and server `PlaySessionId`. Live-verified on the home server: direct play stays
-  direct, a 2 Mbps cap returns HLS, and the app decodes and seeks the transcode.
+  the method and server `PlaySessionId`. The native profile allows 4K HEVC/HDR and Dolby Vision
+  files with an HDR10/SDR/HLG base layer, VC-1 and PCM, up to 1 Gbps, and leaves image subtitles
+  to local extraction; plain `DOVI` without a compatible base layer still transcodes. The Why?
+  line reports the server's `TranscodeReasons`. Live-verified on the home server: direct play
+  stays direct, a 2 Mbps cap returns HLS, and the app decodes and seeks the transcode.
 - **Quality menu** in the player's settings sheet (Auto, Original, 20/12/8/4/2 Mbps) with an explicit method label
   and a Why? line; changing it renegotiates at the current position. The chosen quality persists
   per item and as the last global choice.

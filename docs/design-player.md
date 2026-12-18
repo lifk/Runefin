@@ -317,7 +317,7 @@ steps, subtitle mode
 | Correct colour on an SDR display (tone map) | yes — our shader | Reinhard shoulder; reference white at 0.8 |
 | HDR output on an HDR display | **yes, scRGB** | `Rgba16Float` + `ExtendedSrgbLinear` when the surface advertises it; see below |
 | HDR10 static metadata (`MaxCLL`/`MaxFALL`) | not sent | wgpu sets no metadata; the compositor tone maps the scRGB signal |
-| Dolby Vision | no | needs libplacebo (path B) |
+| Dolby Vision | base layer only | files with an HDR10/SDR/HLG base layer direct-play as that base layer; the DV metadata itself is not rendered (needs libplacebo, path B) |
 
 **How HDR output works.** Rune configures the window's surface as `Rgba16Float` in
 `ExtendedSrgbLinear` (scRGB) when `App::hdr(Hdr::Auto)` asks for it and the surface offers that

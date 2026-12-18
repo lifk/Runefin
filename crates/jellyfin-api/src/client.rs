@@ -545,20 +545,24 @@ impl Client {
         })
     }
 
-    /// The profile this build sends. It describes the GStreamer plugins the player already
-    /// needs: Matroska/MP4/AVI, H.264/HEVC/AV1/VP9, and the usual audio codecs. HDR is left to
-    /// the sink, so HDR files direct-play when the decoder advertises them.
+    /// The profile this build sends. It describes the native players' capabilities: Matroska,
+    /// MP4/MOV, AVI, MPEG-TS and WebM, H.264/HEVC/AV1/VP9/MPEG-4/VC-1, and the usual audio codecs.
+    /// HDR metadata is left to the sink, so HDR files direct-play when the decoder advertises
+    /// them. Dolby Vision files with an HDR10/SDR/HLG base layer are direct-played as that base
+    /// layer; only plain DOVI (no compatible base layer) is declined. Image subtitles are
+    /// declared External because the app extracts/render them itself; asking the server to
+    /// Encode them forced a transcode whenever one was the default track.
     pub fn device_profile() -> serde_json::Value {
         serde_json::json!({
             "Name": "Runefin",
-            "MaxStreamingBitrate": 120_000_000,
-            "MaxStaticBitrate": 120_000_000,
+            "MaxStreamingBitrate": 1_000_000_000,
+            "MaxStaticBitrate": 1_000_000_000,
             "DirectPlayProfiles": [
                 {
                     "Type": "Video",
-                    "Container": "mkv,mp4,m4v,avi,webm,ts,mpegts",
-                    "VideoCodec": "h264,hevc,av1,vp9,mpeg4",
-                    "AudioCodec": "aac,ac3,eac3,dts,truehd,flac,opus,vorbis,mp3"
+                    "Container": "mkv,mp4,m4v,mov,avi,webm,ts,mpegts,m2ts,mts",
+                    "VideoCodec": "h264,hevc,av1,vp9,mpeg4,vc1",
+                    "AudioCodec": "aac,ac3,eac3,dts,truehd,flac,opus,vorbis,mp3,pcm_bluray,pcm_s24le,pcm_s16le,pcm_s32le,pcm_dvd,pcm_mulaw,pcm_alaw"
                 },
                 {
                     "Type": "Audio",
@@ -598,25 +602,23 @@ impl Client {
                     "Codec": "hevc",
                     "Conditions": [
                         { "Condition": "LessThanEqual", "Property": "VideoBitDepth", "Value": "10", "IsRequired": false },
-                        // GStreamer can decode the HDR10 base layer of a Dolby Vision profile but
-                        // not the DV metadata, and a DV mp4 stalls qtdemux before any frame. Say
-                        // so, so the server tone-maps a transcoded copy instead of direct-playing
-                        // a file that never reaches the sink.
-                        { "Condition": "NotEquals", "Property": "VideoRangeType", "Value": "DOVI", "IsRequired": false },
-                        { "Condition": "NotEquals", "Property": "VideoRangeType", "Value": "DOVIWithHDR10", "IsRequired": false },
-                        { "Condition": "NotEquals", "Property": "VideoRangeType", "Value": "DOVIWithSDR", "IsRequired": false },
-                        { "Condition": "NotEquals", "Property": "VideoRangeType", "Value": "DOVIWithHLG", "IsRequired": false }
+                        // DOVIWithHDR10/EL/HDR10Plus/SDR/HLG files carry a base layer the player
+                        // can render as HDR10/SDR/HLG when it ignores the DV metadata. Plain
+                        // DOVI has no compatible base layer, so keep it on the transcoder.
+                        { "Condition": "NotEquals", "Property": "VideoRangeType", "Value": "DOVI", "IsRequired": false }
                     ]
                 }
             ],
             "SubtitleProfiles": [
                 { "Format": "srt", "Method": "External" },
                 { "Format": "subrip", "Method": "External" },
+                { "Format": "vtt", "Method": "External" },
+                { "Format": "mov_text", "Method": "External" },
                 { "Format": "ass", "Method": "External" },
                 { "Format": "ssa", "Method": "External" },
-                { "Format": "pgssub", "Method": "Encode" },
-                { "Format": "dvdsub", "Method": "Encode" },
-                { "Format": "dvbsub", "Method": "Encode" }
+                { "Format": "pgssub", "Method": "External" },
+                { "Format": "dvdsub", "Method": "External" },
+                { "Format": "dvbsub", "Method": "External" }
             ]
         })
     }

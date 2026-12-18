@@ -189,13 +189,18 @@ range and seeks back to A at B. **Go to** accepts `mm:ss` or `h:mm:ss`, clamps t
 keeps the same seek path as the timeline.
 
 **Playback negotiation.** Every in-app start asks `POST /Items/{id}/PlaybackInfo` with a
-`DeviceProfile` built from the GStreamer capabilities the player already requires. Direct play is
-the default; the server's `DirectStreamUrl` is used when video/audio copying is the answer, and
-`TranscodingUrl` when the reader capped the bitrate below the file or the profile cannot play it.
-The OSD quality menu restarts at the current position and the stats/pre-playback labels report
-`Direct play`, `Direct stream` or `Transcode` from the response, never from a guess. Start and
-progress reports carry the same `PlaySessionId` and `PlayMethod`. A failed negotiation falls back
-to the static stream and says so.
+`DeviceProfile` built from the native players' capabilities (Matroska/MP4/MOV/AVI, H.264/HEVC/
+AV1/VP9/MPEG-4/VC-1, AC-3/E-AC-3/DTS/TrueHD/FLAC/PCM and the rest of the usual audio codecs,
+up to 1 Gbps). Dolby Vision files with an HDR10, SDR or HLG base layer direct-play as that base
+layer; only plain `DOVI` (no compatible base layer) is declined to the transcoder. Image
+subtitles are declared `External` because the app extracts and renders them itself rather than
+asking the server to burn them in. Direct play is the default; the server's `DirectStreamUrl` is
+used when video/audio copying is the answer, and `TranscodingUrl` when the reader capped the
+bitrate below the file or the profile cannot play it. The OSD quality menu restarts at the current
+position and the stats/pre-playback labels report `Direct play`, `Direct stream` or `Transcode`
+from the response, never from a guess; a transcode's note comes from the server's
+`TranscodeReasons` when present. Start and progress reports carry the same `PlaySessionId` and
+`PlayMethod`. A failed negotiation falls back to the static stream and says so.
 
 **Live TV.** The `livetv` view is not a library screen: it opens a channel list
 (`/LiveTv/Channels`) with each channel's current program and, from `/LiveTv/Programs`, the next

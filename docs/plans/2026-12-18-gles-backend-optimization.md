@@ -420,7 +420,7 @@ Landed on the direct-GLES pin without changing the P0-P6 backend or adding any p
   compact frosted pills use a 92% card tint. The page underneath can no longer read through
   panels on the S90C where Reduce Transparency removes blur.
 - **Verification.** `scripts/check.sh` passes (guardrails, fmt, clippy `-D warnings`,
-  `jellyfin-api` 54, `seerr-api` 25, `runefin` 523 / 27 ignored, `runefin-tizen` 3, release
+  `jellyfin-api` 55, `seerr-api` 25, `runefin` 524 / 27 ignored, `runefin-tizen` 3, release
   build); `cargo check -p runefin --features tizen --all-targets` and the wasm check pass.
   `scripts/snapshots.sh` updates `home`, `home-big`, `focus-card-big` and
   `rail-focus-big` for the intended card/focus changes; `scripts/snapshots.sh --all` renders

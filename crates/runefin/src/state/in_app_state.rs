@@ -3076,6 +3076,27 @@ mod tests {
     }
 
     #[test]
+    fn a_server_transcode_reason_names_the_real_blocker() {
+        let mut source = source();
+        source.supports_direct_play = false;
+        source.supports_direct_stream = false;
+        source.transcoding_url = Some(
+            "/Videos/item/master.m3u8?TranscodeReasons=VideoRangeTypeNotSupported%2CSubtitleCodecNotSupported"
+                .into(),
+        );
+        let response = PlaybackInfoResponse {
+            media_sources: vec![source],
+            play_session_id: None,
+        };
+        let (_, method, _, notice) =
+            choose_playback(&client(), Some(&response), None, None, "fallback");
+        assert_eq!(method, "Transcode");
+        let notice = notice.expect("the server reasons are explained");
+        assert!(notice.contains("HDR/Dolby Vision range"), "{notice}");
+        assert!(notice.contains("image subtitle"), "{notice}");
+    }
+
+    #[test]
     fn direct_stream_is_used_when_direct_play_is_unsupported() {
         let mut source = source();
         source.supports_direct_play = false;

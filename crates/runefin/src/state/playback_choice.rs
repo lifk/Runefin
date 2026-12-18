@@ -35,6 +35,13 @@ pub(super) fn transcode_reason(
             bitrate / 1_000_000
         );
     }
+    if let Some(reason) = source
+        .transcoding_url
+        .as_deref()
+        .and_then(server_transcode_reason)
+    {
+        return reason;
+    }
     let codec = source
         .media_streams
         .iter()
@@ -45,6 +52,48 @@ pub(super) fn transcode_reason(
         Some(codec) => format!("The device profile cannot direct-play {codec} in {container}."),
         None => format!("The device profile cannot direct-play this {container} file."),
     }
+}
+
+/// The server's own `TranscodeReasons` query value, written into the notice so the quality and
+/// pre-playback panels say why the file is converted instead of only naming the codec/container.
+fn server_transcode_reason(url: &str) -> Option<String> {
+    let query = url.split_once('?')?.1;
+    let value = query.split('&').find_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        name.eq_ignore_ascii_case("TranscodeReasons")
+            .then_some(value)
+    })?;
+    let decoded = value.replace("%2C", ",").replace("%2c", ",");
+    let mut labels: Vec<String> = Vec::new();
+    for code in decoded
+        .split(',')
+        .map(str::trim)
+        .filter(|code| !code.is_empty())
+    {
+        let label = match code {
+            "ContainerNotSupported" => "unsupported container",
+            "VideoCodecNotSupported" => "unsupported video codec",
+            "AudioCodecNotSupported" => "unsupported audio codec",
+            "SubtitleCodecNotSupported" => "image subtitle needs server encoding",
+            "VideoRangeTypeNotSupported" => "unsupported HDR/Dolby Vision range",
+            "AudioChannelsNotSupported" => "unsupported audio channel layout",
+            "ContainerBitrateExceedsLimit" => "file exceeds the bitrate limit",
+            "VideoProfileNotSupported" => "unsupported video profile",
+            "AudioProfileNotSupported" => "unsupported audio profile",
+            "VideoLevelNotSupported" => "unsupported video level",
+            "VideoResolutionNotSupported" => "unsupported resolution",
+            "VideoBitDepthNotSupported" => "unsupported video bit depth",
+            "VideoFramerateNotSupported" => "unsupported frame rate",
+            "AudioBitrateNotSupported" => "unsupported audio bitrate",
+            "AudioSampleRateNotSupported" => "unsupported audio sample rate",
+            "AudioBitDepthNotSupported" => "unsupported audio bit depth",
+            _ => code,
+        };
+        if !labels.iter().any(|existing| existing == label) {
+            labels.push(label.to_string());
+        }
+    }
+    (!labels.is_empty()).then(|| format!("Server is transcoding: {}.", labels.join("; ")))
 }
 
 /// The offset to add to a transcoded stream's clock so it reads in file time. A stream that

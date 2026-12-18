@@ -338,7 +338,7 @@ fn redaction_leaves_ordinary_text_alone() {
 }
 
 #[test]
-fn the_device_profile_declines_dolby_vision_and_still_allows_hdr10() {
+fn the_device_profile_allows_dolby_vision_base_layers_and_declines_only_plain_dovi() {
     let profile = Client::device_profile();
     let hevc = profile["CodecProfiles"]
         .as_array()
@@ -352,8 +352,36 @@ fn the_device_profile_declines_dolby_vision_and_still_allows_hdr10() {
         .filter(|condition| condition["Condition"] == "NotEquals")
         .filter_map(|condition| condition["Value"].as_str())
         .collect();
-    assert!(declined.contains(&"DOVIWithHDR10"), "{declined:?}");
-    assert!(declined.contains(&"DOVI"), "{declined:?}");
+    assert_eq!(declined, vec!["DOVI"], "{declined:?}");
+}
+
+#[test]
+fn the_device_profile_keeps_image_subtitles_external_and_raises_the_lan_cap() {
+    let profile = Client::device_profile();
+    assert!(
+        profile["MaxStreamingBitrate"]
+            .as_i64()
+            .is_some_and(|rate| rate >= 500_000_000),
+        "{}",
+        profile["MaxStreamingBitrate"]
+    );
+    for subtitle in profile["SubtitleProfiles"]
+        .as_array()
+        .expect("subtitle profiles")
+    {
+        assert_eq!(subtitle["Method"], "External", "{subtitle}");
+    }
+    let direct = profile["DirectPlayProfiles"][0].clone();
+    assert!(
+        direct["VideoCodec"]
+            .as_str()
+            .is_some_and(|codecs| codecs.split(',').any(|codec| codec == "vc1"))
+    );
+    assert!(
+        direct["AudioCodec"]
+            .as_str()
+            .is_some_and(|codecs| codecs.split(',').any(|codec| codec == "pcm_s24le"))
+    );
 }
 
 #[test]
