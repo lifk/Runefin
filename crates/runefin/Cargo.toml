@@ -73,15 +73,15 @@ gilrs = { version = "0.11.2", optional = true }
 signal-hook = { version = "0.3", optional = true }
 # JPEG is Jellyfin's poster/backdrop/avatar format; without Rune's jpeg feature every image
 # resolves as a decode error and only the 27x17 blur placeholder is drawn.
-rune = { git = "https://github.com/lifk/rune", rev = "048891d40fa11443f3e79c05afdbcfb72c72f0fd", default-features = false, features = ["embedded-fonts", "svg", "svg-raster", "png", "jpeg", "media", "desktop-shell", "uber-shaders", "layer-effects", "partial-damage", "retained-paint", "animated", "text-edit", "virtual-list"] }
+rune = { git = "https://github.com/lifk/rune", rev = "5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1", default-features = false, features = ["embedded-fonts", "svg", "svg-raster", "png", "jpeg", "media", "desktop-shell", "uber-shaders", "layer-effects", "partial-damage", "retained-paint", "animated", "text-edit", "virtual-list"] }
 
 # Web: the same views through WebGL2/WebGPU; the browser owns networking, storage and video.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-rune = { git = "https://github.com/lifk/rune", rev = "048891d40fa11443f3e79c05afdbcfb72c72f0fd", default-features = false, features = ["embedded-fonts", "svg", "svg-raster", "web-browser", "accessibility", "webgl", "web-video", "desktop-shell", "uber-shaders", "layer-effects", "partial-damage", "retained-paint", "animated", "text-edit", "virtual-list"] }
+rune = { git = "https://github.com/lifk/rune", rev = "5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1", default-features = false, features = ["embedded-fonts", "svg", "svg-raster", "web-browser", "accessibility", "webgl", "web-video", "desktop-shell", "uber-shaders", "layer-effects", "partial-damage", "retained-paint", "animated", "text-edit", "virtual-list"] }
 wasm-bindgen = "0.2"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = ["Blob", "Document", "Element", "File", "FileSystemDirectoryHandle", "FileSystemFileHandle", "FileSystemGetDirectoryOptions", "FileSystemGetFileOptions", "FileSystemWritableFileStream", "Headers", "History", "HtmlAnchorElement", "HtmlElement", "HtmlVideoElement", "Location", "MediaError", "Navigator", "Event", "PopStateEvent", "ReadableStream", "ReadableStreamDefaultReader", "Request", "RequestInit", "Response", "Storage", "StorageManager", "Url", "Window", "WritableStream"] }
 
 [dev-dependencies]
 # Tests use Rune's focused_key/accessibility helpers gated behind test-support.
-rune = { git = "https://github.com/lifk/rune", rev = "048891d40fa11443f3e79c05afdbcfb72c72f0fd", default-features = false, features = ["test-support"] }
+rune = { git = "https://github.com/lifk/rune", rev = "5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1", default-features = false, features = ["test-support"] }
