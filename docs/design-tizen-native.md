@@ -491,13 +491,18 @@ the Rune feature set are reused.
   profiling counters (`RUNE_GLES_PROFILE`), GL state/attrib/uniform caching, pooled FBOs and
   cached view aliases, lazy per-level texture zero-initialization, chunked/yielding worker
   uploads, Naga module reuse plus disk `glProgramBinary` program caching, embedded frame phase
-  timing, and the Tizen flat soft-scrim + GLES single-tap ImageFast shader transform. S90C warm
-  relaunch/interaction runs show `compiles=0`, steady frames with 0 temporary FBOs/textures,
-  ~0.2-0.4 ms present/swap CPU, and median 29.4 ms / p95 57.3 ms interaction wall time (CPU
-  runtime ~11.4 ms + damage prep ~9.2 ms + GPU blit/exec remain above the 16.7 ms p95 target).
-  Full details, measurements and remaining gap are in
-  `docs/plans/2026-12-18-gles-backend-optimization.md`; the 2026-12-18 TV pass still does not
-  include AVPlay playback, suspend/resume or a visual screenshot review.
+  timing, and the Tizen flat soft-scrim + GLES single-tap ImageFast shader transform. The
+  Tizen host now defaults to whole-frame dirty redraws (`RUNE_WHOLE_FRAMES=1`, skipping
+  expensive retained-damage planning) and Reduced motion unless the viewer picked a setting;
+  this keeps focus transitions to one pass without spring repaint storms. On the S90C a warm
+  12-key D-pad sequence (24 frames) measures wall median 8.1 ms / p95 16.1 ms / max 17.0 ms,
+  with 1 pass, 31 draws, 0 temporary FBOs/textures/copies, exec median 1.25 ms, blit 0.30 ms,
+  swap 0.28 ms, lock wait 0.02 ms and `compiles=0` per key frame. A cold first interaction
+  right after install still has image-upload/first-paint spikes (p95 ~32 ms on that run);
+  stage timing shows the warm key-frame budget is Rune CPU paint/commit (~10 ms runtime: View
+  ~2.3, Apply ~2.4, Commit ~7.2 inclusive, Paint ~1.8 ms). Full details, measurements and
+  remaining gaps are in `docs/plans/2026-12-18-gles-backend-optimization.md`; the 2026-12-18
+  TV pass still does not include AVPlay playback, suspend/resume or a visual screenshot review.
 
 ## 12. References
 

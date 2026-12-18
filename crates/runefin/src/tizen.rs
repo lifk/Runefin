@@ -2,8 +2,10 @@
 //! surface pointers, the C ABI and the unsafe `LayerHost` handoff; this module only builds the
 //! same app that desktop and web run.
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Instant as ProfileInstant;
 
 use rune::{App, AppSpec};
 
@@ -97,6 +99,36 @@ pub fn set_window_scale(state: &mut State, scale: f32) -> bool {
     state.set_image_scale(scale)
 }
 
+thread_local! {
+    static PROFILE_STACK: RefCell<Vec<(rune::FrameStage, ProfileInstant)>> =
+        const { RefCell::new(Vec::new()) };
+    static PROFILE_DONE: RefCell<Vec<(String, f64)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn profile_stage(event: &rune::FrameStageEvent) {
+    let now = ProfileInstant::now();
+    match event.boundary() {
+        rune::StageBoundary::Begin => {
+            PROFILE_STACK.with(|stack| stack.borrow_mut().push((event.stage(), now)));
+        }
+        rune::StageBoundary::End => {
+            PROFILE_STACK.with(|stack| {
+                let mut stack = stack.borrow_mut();
+                if let Some(pos) = stack.iter().rposition(|(stage, _)| *stage == event.stage()) {
+                    let (stage, started) = stack.remove(pos);
+                    let ms = now.duration_since(started).as_secs_f64() * 1000.0;
+                    PROFILE_DONE.with(|done| done.borrow_mut().push((format!("{stage:?}"), ms)));
+                }
+            });
+        }
+    }
+}
+
+/// Per-stage wall times for the frame just stepped when `RUNEFIN_TIZEN_PROFILE` is set.
+pub fn take_stage_profile() -> Vec<(String, f64)> {
+    PROFILE_DONE.with(|done| std::mem::take(&mut *done.borrow_mut()))
+}
+
 /// Builds the app for an embedded host. The caller drives `LayerHost::frame` from its own
 /// display timer and feeds input through the runtime. `transparent` asks for an alpha
 /// swapchain so the AVPlay plane can show through the video hole.
@@ -113,7 +145,12 @@ pub fn app(big_screen: bool, scale: f32, transparent: bool) -> App<State> {
         on_key: Some(crate::on_key),
         ..AppSpec::new("Runefin", (1280.0, 720.0), init_tizen, crate::view)
     };
-    App::new(spec)
+    let app = App::new(spec)
         .tab_visits_controls(true)
-        .transparent(transparent)
+        .transparent(transparent);
+    if std::env::var_os("RUNEFIN_TIZEN_PROFILE").is_some() {
+        app.on_frame_stage(profile_stage)
+    } else {
+        app
+    }
 }

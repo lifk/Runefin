@@ -212,7 +212,9 @@ pub unsafe extern "C" fn runefin_tizen_start(
             )
         };
     }
-    if std::path::Path::new("/home/owner/.cache/runefin-native-whole").exists() {
+    // GLES damage planning costs more than the full-frame fill it saves on the S90C; redraw
+    // whole dirty frames on Tizen (the host still skips idle ticks entirely).
+    if std::env::var_os("RUNE_WHOLE_FRAMES").is_none() {
         unsafe { std::env::set_var("RUNE_WHOLE_FRAMES", "1") };
     }
     if profile_enabled() {
@@ -264,6 +266,13 @@ pub unsafe extern "C" fn runefin_tizen_start(
             // screen. Rune's Reduce Transparency switch removes backdrop blur passes at paint
             // time; the theme supplies opaque-enough fills for those panels on Tizen.
             host.runtime_mut().set_system_reduced_transparency(true);
+            // S90C profiling showed focus/reveal springs spend ~12-15 ms in paint plus damage
+            // planning and GPU fill per animation frame. Land transitions immediately on Tizen
+            // unless the viewer explicitly chose a Reduced motion setting.
+            let state = &mut host.runtime_mut().state;
+            if state.config.reduce_motion.is_none() {
+                state.reduce_motion = true;
+            }
             HOST.with(|cell| {
                 *cell.borrow_mut() = Some(Host {
                     host,
@@ -315,6 +324,11 @@ pub extern "C" fn runefin_tizen_frame() -> c_int {
             let started = Instant::now();
             let frame = host.host.frame();
             let wall = started.elapsed();
+            let stages = if profile_enabled() {
+                runefin::tizen::take_stage_profile()
+            } else {
+                Vec::new()
+            };
             host.animating = frame.animating;
             let after = Instant::now();
             host.wake_deadline = frame.wake_after_secs.map(|seconds| {
@@ -329,8 +343,13 @@ pub extern "C" fn runefin_tizen_frame() -> c_int {
             }
             let delay = frame_delay(host, Instant::now());
             if profile_enabled() {
+                let stage_text = stages
+                    .iter()
+                    .map(|(name, ms)| format!("{name}={ms:.2}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
                 profile_line(&format!(
-                    "runefin-tizen profile frame wall_ms={:.2} cpu_ms={:.2} runtime_ms={:.2} prepare_ms={:.2} render_ms={:.2} submit_ms={:.2} drew={} animating={} wake={} player={} delay_ms={}",
+                    "runefin-tizen profile frame wall_ms={:.2} cpu_ms={:.2} runtime_ms={:.2} prepare_ms={:.2} render_ms={:.2} submit_ms={:.2} drew={} animating={} wake={} player={} delay_ms={} stages=[{}]",
                     wall.as_secs_f64() * 1000.0,
                     frame.cpu_us as f64 / 1000.0,
                     frame.runtime_us as f64 / 1000.0,
@@ -342,6 +361,7 @@ pub extern "C" fn runefin_tizen_frame() -> c_int {
                     frame.wake_after_secs.is_some(),
                     player_active,
                     delay,
+                    stage_text,
                 ));
             }
             return delay;

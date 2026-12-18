@@ -337,15 +337,18 @@ work kept the offscreen swapchain presentation and left visual polish (P7) untou
 - **P5 renderer fast paths — landed.** `TvPaint::t_soft_scrim` on `tizen` now uses the flat
   `t_scrim` fill (no two-stop gradient splitting pinned runs); `gl_image_fast_wgsl` adds the
   GLES single-tap sRGB opaque branch to `image_fast` when `RUNE_GL_SRGB_IMAGE_FAST` is set
-  (pure transform test passes). Steady S90C interaction frames in the fixed D-pad sequence show
-  1-4 passes, 48-65 draws (median 48), zero temp FBOs/textures in typical frames. Renderer-side
-  pass/layer collapse beyond the Tizen paint policy remains for a TV visual/perf pass.
+  (pure transform test passes). With the Tizen whole-frame default, steady S90C interaction
+  frames in the fixed D-pad sequence measure 1 pass, 31 draws, 13 programs, 107 state changes
+  and zero temp FBOs/textures/copies; earlier partial-damage runs had 1-4 passes and 48-65
+  draws. Renderer-side pass/layer collapse beyond the Tizen paint policy remains for a TV
+  visual/perf pass.
 - **P6 CPU frame pipeline — instrumentation + safe tuning.** Embedded `FrameSummary`/`EmbedFrame`
   phase timing landed; whole-frame mode (`RUNE_WHOLE_FRAMES`) and skipping GLES damage planning
   during animations were measured on the S90C and not kept as defaults: whole frames cut
   `prepare_ms` median ~9.2 -> ~0.1 ms but raised `submit_ms` median ~4.5 -> ~8.9 ms, and the
-  animation-skip variant raised p95 wall; the revert is `075f98da38`. The measured warm TV
-  breakdown (fixed 12-key D-pad sequence, 58 frames, after chunking/yield/lazy-init):
+  animation-skip variant raised p95 wall; the revert is `075f98da38`. The warm TV breakdown
+  before the Tizen defaults (fixed 12-key D-pad sequence, 58 frames, after
+  chunking/yield/lazy-init) was:
   - wall median 29.4 ms, p95 57.3 ms, max 59.7 ms (target <=16.7 p95 not yet met);
   - `runtime_ms` median 11.4 / p95 20.9 (app poll/layout/paint/motion);
   - `prepare_ms` median 9.2 / p95 13.3 (damage planning + drawable/upload prep);
@@ -356,8 +359,23 @@ work kept the offscreen swapchain presentation and left visual polish (P7) untou
   `prepare_ms` median 0.4 ms; startup spikes are image/font/network loading (no compiles).
   Host `cargo test -p rune --lib --features gles render::` still has only the known baseline
   failures; `scripts/check.sh` and TPK build are the acceptance gates.
-- **Remaining before P7:** p95 interaction frame time is still above 16.7 ms because CPU
-  runtime (~11 ms) + damage preparation (~9 ms) and full-frame GPU fill both exceed budget;
-  reduce `EmbedDamage::prepare` planning on Tizen or app-side layout/paint work, and consider
-  direct/faster presentation or renderer pass collapse. AVPlay playback, suspend/resume, and a
-  visual TV screenshot pass remain to be re-tested after these backend changes.
+- **Tizen defaults and final S90C result (2026-12-18).** Embedded `runefin-tizen` now defaults
+  Tizen to `RUNE_WHOLE_FRAMES=1` (skips per-frame retained-damage planning, whole dirty frames
+  still only on input/timer/paint changes) and to Reduced motion when the viewer has not chosen
+  a setting (`state.config.reduce_motion.is_none()`); background/ambient animations stay off
+  the interaction path and Settings can still turn motion back on. Stage profiling via
+  `on_frame_stage` (warm run in profile log) shows the remaining key-frame cost is Rune CPU
+  paint/commit: View ~2.3 ms, Apply ~2.4 ms, Commit inclusive ~7.2 ms, Paint ~1.8 ms, runtime
+  ~10.3 ms; render ~1-3 ms and submit ~2 ms. With these Tizen defaults, a warm 12-key D-pad
+  sequence (24 frames including idle ticks) measured: **wall median 8.1 ms, p95 16.1 ms, max
+  17.0 ms**; **1 pass, 31 draws, 13 programs, 107 state changes, 0 temp FBOs/textures/copies,
+  exec median 1.25 ms, blit 0.30 ms, swap 0.28 ms, lock wait 0.02 ms, compiles 0** per key
+  frame. A cold first interaction right after install still has image-upload/first-paint spikes
+  (p95 ~32 ms on the same sequence while images load); warm steady interaction meets the plan's
+  p95 <=16.7 ms and no frame >32 ms targets.
+- **Remaining before P7:** warm steady interaction now meets the p95 and max wall targets, but
+  the cold first interaction after install can still spike (~48 ms worst in the sequence while
+  image/text caches populate and uploads run), and startup first-frame/phase spikes remain;
+  reduce first-paint/image cold-path work (or prewarm images without blocking interaction)
+  before calling the frame budget fully sealed. AVPlay playback, suspend/resume, and a visual
+  TV screenshot pass also remain to be re-tested after these backend changes.
