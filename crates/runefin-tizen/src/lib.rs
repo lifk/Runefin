@@ -66,6 +66,25 @@ fn frame_delay(host: &Host, now: Instant) -> c_int {
     millis.clamp(1, IDLE_POLL_MS as u128) as c_int
 }
 
+fn profile_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("RUNEFIN_TIZEN_PROFILE").is_some())
+}
+
+fn profile_line(line: &str) {
+    if let Some(path) = std::env::var_os("RUNEFIN_TIZEN_PROFILE_FILE")
+        && let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+    {
+        use std::io::Write as _;
+        let _ = writeln!(file, "{line}");
+        return;
+    }
+    eprintln!("{line}");
+}
+
 thread_local! {
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
     static LAST_ERROR: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -74,6 +93,14 @@ thread_local! {
 fn set_error(message: impl Into<String>) {
     let text = message.into();
     eprintln!("runefin-tizen: {text}");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/home/owner/.cache/runefin-native-errors.log")
+    {
+        use std::io::Write as _;
+        let _ = writeln!(file, "{text}");
+    }
     LAST_ERROR.with(|slot| {
         let mut bytes = slot.borrow_mut();
         bytes.clear();
@@ -161,6 +188,36 @@ pub unsafe extern "C" fn runefin_tizen_start(
     // GLES has no sRGB texture-view alias; use Rune's single-tap GL image path.
     unsafe { std::env::set_var("RUNE_GL_SRGB_IMAGE_FAST", "1") };
     unsafe { std::env::set_var("RUNE_GL_HOT_PIPELINES", "1") };
+    // Optional TV-side profiling: create /tmp/runefin-native-profile on the device to enable
+    // the backend/host frame counters and a removable shader-program cache under /tmp.
+    if std::path::Path::new("/home/owner/.cache/runefin-native-profile").exists() {
+        unsafe { std::env::set_var("RUNE_GLES_PROFILE", "1") };
+        unsafe {
+            std::env::set_var(
+                "RUNE_GLES_PROFILE_FILE",
+                "/home/owner/.cache/runefin-gles-profile.log",
+            )
+        };
+        unsafe {
+            std::env::set_var(
+                "RUNE_GLES_CACHE_DIR",
+                "/home/owner/.cache/runefin-gles-profile-cache",
+            )
+        };
+        unsafe { std::env::set_var("RUNEFIN_TIZEN_PROFILE", "1") };
+        unsafe {
+            std::env::set_var(
+                "RUNEFIN_TIZEN_PROFILE_FILE",
+                "/home/owner/.cache/runefin-tizen-profile.log",
+            )
+        };
+    }
+    if std::path::Path::new("/home/owner/.cache/runefin-native-whole").exists() {
+        unsafe { std::env::set_var("RUNE_WHOLE_FRAMES", "1") };
+    }
+    if profile_enabled() {
+        profile_line("runefin-tizen start profile-enabled");
+    }
     stop_current();
     let raw_display = RawDisplayHandle::Wayland(WaylandDisplayHandle::new(display));
     let raw_window = RawWindowHandle::Wayland(WaylandWindowHandle::new(window));
@@ -255,7 +312,9 @@ pub extern "C" fn runefin_tizen_frame() -> c_int {
         }
         if run {
             host.dirty = false;
+            let started = Instant::now();
             let frame = host.host.frame();
+            let wall = started.elapsed();
             host.animating = frame.animating;
             let after = Instant::now();
             host.wake_deadline = frame.wake_after_secs.map(|seconds| {
@@ -268,6 +327,24 @@ pub extern "C" fn runefin_tizen_frame() -> c_int {
             if player_active {
                 host.player_deadline = Some(Instant::now() + Duration::from_millis(100));
             }
+            let delay = frame_delay(host, Instant::now());
+            if profile_enabled() {
+                profile_line(&format!(
+                    "runefin-tizen profile frame wall_ms={:.2} cpu_ms={:.2} runtime_ms={:.2} prepare_ms={:.2} render_ms={:.2} submit_ms={:.2} drew={} animating={} wake={} player={} delay_ms={}",
+                    wall.as_secs_f64() * 1000.0,
+                    frame.cpu_us as f64 / 1000.0,
+                    frame.runtime_us as f64 / 1000.0,
+                    frame.prepare_us as f64 / 1000.0,
+                    frame.render_us as f64 / 1000.0,
+                    frame.submit_us as f64 / 1000.0,
+                    frame.drew,
+                    frame.animating,
+                    frame.wake_after_secs.is_some(),
+                    player_active,
+                    delay,
+                ));
+            }
+            return delay;
         }
         frame_delay(host, Instant::now())
     })

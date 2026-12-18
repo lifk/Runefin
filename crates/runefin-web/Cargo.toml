@@ -19,5 +19,5 @@ jspi = ["runefin/jspi", "rune/jspi"]
 runefin = { path = "../runefin", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-rune = { git = "https://github.com/lifk/rune", rev = "6007bf66d9ba60cd63b0108e11656e706baf0113", default-features = false, features = ["embedded-fonts", "svg", "web-browser", "accessibility", "webgl", "web-video", "desktop-shell", "uber-shaders", "layer-effects", "partial-damage", "retained-paint"] }
+rune = { git = "https://github.com/lifk/rune", rev = "075f98da38e3a242c0bb1a879a37984623437553", default-features = false, features = ["embedded-fonts", "svg", "web-browser", "accessibility", "webgl", "web-video", "desktop-shell", "uber-shaders", "layer-effects", "partial-damage", "retained-paint"] }
 wasm-bindgen = "0.2"

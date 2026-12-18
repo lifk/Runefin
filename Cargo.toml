@@ -57,5 +57,5 @@ debug = 1
 # Rune is pinned to one rev: it is pre-1.0 and its `dev` branch moves ~100 commits a day.
 # Bump deliberately, one commit, and rerun `scripts/snapshots.sh` before and after.
 # Fork branch clean/2026-12-18 adds the direct EGL/GLES backend at
-# https://github.com/lifk/rune/commit/6007bf66d9ba60cd63b0108e11656e706baf0113
+# https://github.com/lifk/rune/commit/075f98da38e3a242c0bb1a879a37984623437553
 
