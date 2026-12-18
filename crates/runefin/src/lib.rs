@@ -125,7 +125,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let screen = screens::view(s, cx);
     // The halo is a sibling of the whole screen, at the focused poster's window rect: the rail's
     // scroll viewport clips its own children, never this overlay.
-    let screen = if let Some(rect) = s.focused_card_rect {
+    let screen = if cfg!(feature = "tizen") {
+        screen
+    } else if let Some(rect) = s.focused_card_rect {
         screen.child(crate::theme::focus_glow(rect))
     } else {
         screen
@@ -661,8 +663,14 @@ fn tv_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
                 } else if tv_focus::in_sidebar(s, target) {
                     // The rail is an overlay with five always-visible rows: no page scroll.
                 } else if matches!(action, tv_input::TvAction::Up | tv_input::TvAction::Down) {
-                    // A vertical move centres the new row in the page.
-                    tx.scroll_center(target.clone());
+                    // A vertical move centres the new row in the page; the detail page scrolls
+                    // only when needed so short moves reveal the control without moving the
+                    // whole page another screenful.
+                    if matches!(s.route, Route::Detail { .. }) {
+                        tx.scroll_into_view(target.clone());
+                    } else {
+                        tx.scroll_center(target.clone());
+                    }
                 } else {
                     // A sideways move reveals the card just enough, on the same spring.
                     tx.scroll_into_view(target.clone());

@@ -831,7 +831,11 @@ impl State {
         if let Some(detail) = &self.detail {
             // The same width the card draws from (`image_key`), or the fetched bytes would be
             // cached under a key no card ever looks up.
-            for item in detail.similar.iter().take(12) {
+            for item in detail
+                .similar
+                .iter()
+                .take(if cfg!(feature = "tizen") { 8 } else { 12 })
+            {
                 if let Some((id, tag, kind)) = crate::home::poster_source(item)
                     && let Some(request) =
                         self.image_request(&client, id, tag, kind, self.image_width(POSTER_WIDTH))

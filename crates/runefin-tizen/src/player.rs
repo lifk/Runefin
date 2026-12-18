@@ -8,7 +8,7 @@
 
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -198,6 +198,8 @@ struct Shared {
     buffering: AtomicU64,
     volume: AtomicU64,
     muted: AtomicBool,
+    position_ms: AtomicI64,
+    duration_ms: AtomicI64,
     error: Mutex<Option<String>>,
     start: Mutex<StartState>,
     cv: Condvar,
@@ -215,6 +217,8 @@ impl Shared {
             buffering: AtomicU64::new(100),
             volume: AtomicU64::new(1.0f64.to_bits()),
             muted: AtomicBool::new(false),
+            position_ms: AtomicI64::new(0),
+            duration_ms: AtomicI64::new(0),
             error: Mutex::new(None),
             start: Mutex::new(StartState {
                 prepared: false,
@@ -313,12 +317,99 @@ fn cleanup_player(api: &Api, handle: PlayerH, shared: &Arc<Shared>) {
     }
 }
 
+type ControlTask = Box<dyn FnOnce() + Send>;
+
+enum ControlMessage {
+    Task(ControlTask),
+    Stop,
+}
+
+/// Queries AVPlay's clock on the player worker thread and publishes a cached value for the UI.
+fn refresh_clock(shared: &Shared) {
+    let Some(handle) = shared.handle() else {
+        return;
+    };
+    let Ok(api) = api() else {
+        return;
+    };
+    let mut position: c_int = 0;
+    // SAFETY: the handle is kept alive while Playback owns the shared slot.
+    let position_rc = unsafe { (api.get_play_position)(handle, &mut position) };
+    if position_rc == 0 && position >= 0 {
+        shared
+            .position_ms
+            .store(i64::from(position), Ordering::Release);
+    }
+    let mut duration: c_int = 0;
+    // SAFETY: same live player handle.
+    let duration_rc = unsafe { (api.get_duration)(handle, &mut duration) };
+    if duration_rc == 0 && duration > 0 {
+        shared
+            .duration_ms
+            .store(i64::from(duration), Ordering::Release);
+    }
+}
+
 struct Playback {
     shared: Arc<Shared>,
+    /// Blocking AVPlay controls run on one ordered worker thread so pause/seek never hold the
+    /// UI frame handler. The queue is FIFO, so quick play/pause toggles reach AVPlay in order.
+    control_tx: std::sync::Mutex<Option<std::sync::mpsc::Sender<ControlMessage>>>,
+    control_join: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl Playback {
+    fn new(shared: Arc<Shared>) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<ControlMessage>();
+        let worker_shared = Arc::clone(&shared);
+        let join = std::thread::Builder::new()
+            .name("avplay-controls".into())
+            .spawn(move || {
+                loop {
+                    match rx.recv_timeout(Duration::from_millis(100)) {
+                        Ok(ControlMessage::Task(task)) => task(),
+                        Ok(ControlMessage::Stop) => return,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
+                    refresh_clock(&worker_shared);
+                }
+            })
+            .ok();
+        Self {
+            shared,
+            control_tx: std::sync::Mutex::new(Some(tx)),
+            control_join: std::sync::Mutex::new(join),
+        }
+    }
+
+    fn enqueue_control(&self, task: impl FnOnce() + Send + 'static) {
+        let Ok(slot) = self.control_tx.lock() else {
+            return;
+        };
+        if let Some(tx) = slot.as_ref() {
+            let _ = tx.send(ControlMessage::Task(Box::new(task)));
+        }
+    }
+
+    fn control_handle(&self) -> Option<usize> {
+        self.shared.handle().map(|handle| handle as usize)
+    }
 }
 
 impl Drop for Playback {
     fn drop(&mut self) {
+        // Wake the worker at once instead of waiting for its 100 ms clock poll; queued controls
+        // still run in order before the stop message.
+        let sender = self.control_tx.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(tx) = sender {
+            let _ = tx.send(ControlMessage::Stop);
+        }
+        if let Ok(mut slot) = self.control_join.lock()
+            && let Some(join) = slot.take()
+        {
+            let _ = join.join();
+        }
         let handle = self.shared.handle.swap(0, Ordering::AcqRel) as PlayerH;
         if !handle.is_null()
             && let Ok(api) = api()
@@ -346,47 +437,33 @@ impl Drop for Playback {
 
 impl TizenPlayer for Playback {
     fn position_ms(&self) -> i64 {
-        let Some(handle) = self.shared.handle() else {
-            return 0;
-        };
-        let Ok(api) = api() else {
-            return 0;
-        };
-        let mut milliseconds: c_int = 0;
-        // SAFETY: handle is a live player handle.
-        let rc = unsafe { (api.get_play_position)(handle, &mut milliseconds) };
-        if rc == 0 && milliseconds >= 0 {
-            i64::from(milliseconds)
-        } else {
-            0
-        }
+        self.shared.position_ms.load(Ordering::Acquire)
     }
 
     fn duration_ms(&self) -> Option<i64> {
-        let handle = self.shared.handle()?;
-        let api = api().ok()?;
-        let mut milliseconds: c_int = 0;
-        // SAFETY: handle is a live player handle.
-        let rc = unsafe { (api.get_duration)(handle, &mut milliseconds) };
-        (rc == 0 && milliseconds > 0).then_some(i64::from(milliseconds))
+        let duration = self.shared.duration_ms.load(Ordering::Acquire);
+        (duration > 0).then_some(duration)
     }
 
     fn set_paused(&self, paused: bool) {
-        let Some(handle) = self.shared.handle() else {
+        let Some(handle) = self.control_handle() else {
             return;
         };
-        let Ok(api) = api() else {
-            return;
-        };
-        // SAFETY: handle is a live player handle.
-        unsafe {
-            if paused {
-                (api.pause)(handle);
-            } else {
-                (api.start)(handle);
-            }
-        }
         self.shared.paused.store(paused, Ordering::Release);
+        self.enqueue_control(move || {
+            let Ok(api) = api() else {
+                return;
+            };
+            let handle = handle as PlayerH;
+            // SAFETY: the player handle outlives this task; Drop joins the queue before destroy.
+            unsafe {
+                if paused {
+                    (api.pause)(handle);
+                } else {
+                    (api.start)(handle);
+                }
+            }
+        });
     }
 
     fn is_paused(&self) -> bool {
@@ -394,31 +471,37 @@ impl TizenPlayer for Playback {
     }
 
     fn seek_ms(&self, position_ms: i64) {
-        let Some(handle) = self.shared.handle() else {
-            return;
-        };
-        let Ok(api) = api() else {
+        let Some(handle) = self.control_handle() else {
             return;
         };
         let milliseconds = position_ms.clamp(0, i64::from(c_int::MAX)) as c_int;
-        // SAFETY: handle is a live player handle; no seek callback is needed for the next tick.
-        unsafe {
-            (api.set_play_position)(handle, milliseconds, false, None, null_mut());
-        }
         self.shared.ended.store(false, Ordering::Release);
+        self.enqueue_control(move || {
+            let Ok(api) = api() else {
+                return;
+            };
+            let handle = handle as PlayerH;
+            // SAFETY: the player handle outlives this task; no seek callback is needed for the next tick.
+            unsafe {
+                (api.set_play_position)(handle, milliseconds, false, None, null_mut());
+            }
+        });
     }
 
     fn set_rate(&self, rate: f64) {
-        let Some(handle) = self.shared.handle() else {
+        let Some(handle) = self.control_handle() else {
             return;
         };
-        let Ok(api) = api() else {
-            return;
-        };
-        // SAFETY: handle is a live player handle.
-        unsafe {
-            (api.set_playback_rate)(handle, rate as f32);
-        }
+        self.enqueue_control(move || {
+            let Ok(api) = api() else {
+                return;
+            };
+            let handle = handle as PlayerH;
+            // SAFETY: the player handle outlives this task.
+            unsafe {
+                (api.set_playback_rate)(handle, rate as f32);
+            }
+        });
     }
 
     fn set_volume(&self, volume: f64) {
@@ -426,17 +509,20 @@ impl TizenPlayer for Playback {
         self.shared
             .volume
             .store(volume.to_bits(), Ordering::Release);
-        let Some(handle) = self.shared.handle() else {
+        let Some(handle) = self.control_handle() else {
             return;
         };
-        let Ok(api) = api() else {
-            return;
-        };
-        let volume = volume as f32;
-        // SAFETY: handle is a live player handle.
-        unsafe {
-            (api.set_volume)(handle, volume, volume);
-        }
+        self.enqueue_control(move || {
+            let Ok(api) = api() else {
+                return;
+            };
+            let handle = handle as PlayerH;
+            let volume = volume as f32;
+            // SAFETY: the player handle outlives this task.
+            unsafe {
+                (api.set_volume)(handle, volume, volume);
+            }
+        });
     }
 
     fn volume(&self) -> f64 {
@@ -445,16 +531,19 @@ impl TizenPlayer for Playback {
 
     fn set_muted(&self, muted: bool) {
         self.shared.muted.store(muted, Ordering::Release);
-        let Some(handle) = self.shared.handle() else {
+        let Some(handle) = self.control_handle() else {
             return;
         };
-        let Ok(api) = api() else {
-            return;
-        };
-        // SAFETY: handle is a live player handle.
-        unsafe {
-            (api.set_mute)(handle, muted);
-        }
+        self.enqueue_control(move || {
+            let Ok(api) = api() else {
+                return;
+            };
+            let handle = handle as PlayerH;
+            // SAFETY: the player handle outlives this task.
+            unsafe {
+                (api.set_mute)(handle, muted);
+            }
+        });
     }
 
     fn is_muted(&self) -> bool {
@@ -484,19 +573,22 @@ impl TizenPlayer for Playback {
     }
 
     fn select_audio(&self, ordinal: i32) {
-        let Some(handle) = self.shared.handle() else {
-            return;
-        };
-        let Ok(api) = api() else {
+        let Some(handle) = self.control_handle() else {
             return;
         };
         if ordinal < 0 {
             return;
         }
-        // SAFETY: handle is a live player handle.
-        unsafe {
-            (api.select_track)(handle, PLAYER_STREAM_TYPE_AUDIO, ordinal as c_int);
-        }
+        self.enqueue_control(move || {
+            let Ok(api) = api() else {
+                return;
+            };
+            let handle = handle as PlayerH;
+            // SAFETY: the player handle outlives this task.
+            unsafe {
+                (api.select_track)(handle, PLAYER_STREAM_TYPE_AUDIO, ordinal as c_int);
+            }
+        });
     }
 
     fn buffering(&self) -> Option<u32> {
@@ -716,9 +808,7 @@ impl TizenPlayerBackend for AvBackend {
             .recv_timeout(Duration::from_secs(3))
             .map_err(|_| "AVPlay start timed out waiting for the UI thread.".to_string())??;
         let handle = handle as PlayerH;
-        let playback = Playback {
-            shared: Arc::clone(&shared),
-        };
+        let playback = Playback::new(Arc::clone(&shared));
         wait_until_prepared(&shared, Duration::from_secs(8))?;
         if let Ok(mut active) = ACTIVE.lock() {
             *active = Some(Arc::downgrade(&shared));
@@ -737,6 +827,10 @@ impl TizenPlayerBackend for AvBackend {
         if rc != 0 {
             return Err(format!("AVPlay start failed ({rc})"));
         }
+        if let Some(started) = started_ms {
+            shared.position_ms.store(started, Ordering::Release);
+        }
+        refresh_clock(&shared);
         let rect = runefin::tizen::video_rect();
         update_display_for(&shared, rect);
         Ok((Box::new(playback), started_ms))
@@ -756,15 +850,14 @@ impl TizenPlayerBackend for AvBackend {
             .recv_timeout(Duration::from_secs(3))
             .map_err(|_| "AVPlay start timed out waiting for the UI thread.".to_string())??;
         let handle = handle as PlayerH;
-        let playback = Playback {
-            shared: Arc::clone(&shared),
-        };
+        let playback = Playback::new(Arc::clone(&shared));
         wait_until_prepared(&shared, Duration::from_secs(8))?;
         // SAFETY: handle is prepared and ready to start.
         let rc = unsafe { (api.start)(handle) };
         if rc != 0 {
             return Err(format!("AVPlay start failed ({rc})"));
         }
+        refresh_clock(&shared);
         Ok(Box::new(playback))
     }
 }

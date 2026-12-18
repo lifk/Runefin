@@ -931,6 +931,15 @@ pub struct State {
     persist: bool,
 }
 
+/// Whether startup reopens a saved screen other than Home, so cached Home rails should not
+/// queue artwork requests before that screen takes over.
+fn saved_place_opens_other_screen(place: Option<&crate::config::LastPlace>) -> bool {
+    matches!(
+        place.map(|p| p.kind.as_str()),
+        Some("library" | "detail" | "livetv")
+    )
+}
+
 impl State {
     pub fn new() -> State {
         let mut state = State::from_config(Config::load());
@@ -952,7 +961,11 @@ impl State {
                 crate::bench::mark("bench.home.cache");
                 // The posters come from the image cache on disk, but only a request brings them:
                 // without this the cached rails would stay grey until the fresh answer landed.
-                state.request_images();
+                // A saved library/detail/live page opens instead of Home, so leave the cached
+                // rails' artwork unrequested until the reader actually returns Home.
+                if !saved_place_opens_other_screen(state.pending_place.as_ref()) {
+                    state.request_images();
+                }
             }
         }
         state
@@ -2324,6 +2337,9 @@ impl State {
                 match (bytes, &self.image_cache) {
                     (Ok(bytes), Some(cache)) => {
                         let image = cache.load(bytes);
+                        // Start the off-UI-thread GPU texture upload as soon as the decode lands so a
+                        // first reveal on scroll binds a resident texture with no atlas copy or upload.
+                        image.warm();
                         let first = self.images.insert(key.clone(), image).is_none();
                         if let Some(rgba) = placeholder {
                             let pixels = Pixels::new();
@@ -2484,7 +2500,7 @@ impl State {
         self.home_loaded = true;
         self.home_from_cache = false;
         self.home_error = None;
-        self.request_images();
+        self.request_current_images();
         self.save_home_snapshot();
         crate::bench::mark("bench.home.watching");
     }
@@ -2500,7 +2516,7 @@ impl State {
             std::mem::take(&mut self.home_data.recently_played),
             &self.home_data.resume,
         );
-        self.request_images();
+        self.request_current_images();
         self.save_home_snapshot();
         crate::bench::mark("bench.home.rails");
     }
@@ -5123,6 +5139,24 @@ mod tests {
             id: id.into(),
             name: id.into(),
             ..Item::default()
+        }
+    }
+
+    #[test]
+    fn cached_home_art_is_not_requested_for_a_saved_non_home_screen() {
+        let make = |kind: &str| crate::config::LastPlace {
+            kind: kind.into(),
+            id: None,
+            name: None,
+            collection_type: None,
+        };
+        assert!(!saved_place_opens_other_screen(None));
+        assert!(!saved_place_opens_other_screen(Some(&make("home"))));
+        for kind in ["library", "detail", "livetv"] {
+            assert!(
+                saved_place_opens_other_screen(Some(&make(kind))),
+                "{kind} opens instead of Home and must not fetch cached Home posters"
+            );
         }
     }
 

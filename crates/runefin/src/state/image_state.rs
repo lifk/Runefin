@@ -479,7 +479,7 @@ impl State {
 
     /// Refetch the visible screen after the scale changed. Every loader is a no-op when its
     /// screen has no data, so this cannot start work for a route that is not showing.
-    fn request_current_images(&mut self) {
+    pub(super) fn request_current_images(&mut self) {
         match self.route.clone() {
             Route::Home => self.request_images(),
             Route::Library { .. } => {

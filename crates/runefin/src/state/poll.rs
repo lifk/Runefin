@@ -262,7 +262,7 @@ impl State {
         if let Some(next_up) = self.home_next_up.take() {
             if self.is_signed_in() {
                 self.home_data.next_up = next_up;
-                self.request_images();
+                self.request_current_images();
                 self.save_home_snapshot();
             }
             changed = true;
@@ -270,7 +270,7 @@ impl State {
         if let Some(upcoming) = self.home_upcoming.take() {
             if self.is_signed_in() {
                 self.home_data.upcoming = upcoming;
-                self.request_images();
+                self.request_current_images();
                 self.save_home_snapshot();
             }
             changed = true;
@@ -278,7 +278,7 @@ impl State {
         if let Some(on_now) = self.home_on_now.take() {
             if self.is_signed_in() {
                 self.home_data.on_now = on_now;
-                self.request_images();
+                self.request_current_images();
                 self.save_home_snapshot();
             }
             changed = true;
@@ -287,7 +287,7 @@ impl State {
             if self.is_signed_in() {
                 self.home_data.recently_played =
                     crate::home::merge_recently_played(played, &self.home_data.resume);
-                self.request_images();
+                self.request_current_images();
                 self.save_home_snapshot();
             }
             changed = true;
@@ -295,7 +295,7 @@ impl State {
         if let Some(collections) = self.home_collections.take() {
             if self.is_signed_in() {
                 self.home_data.collections = collections;
-                self.request_images();
+                self.request_current_images();
                 self.save_home_snapshot();
             }
             changed = true;

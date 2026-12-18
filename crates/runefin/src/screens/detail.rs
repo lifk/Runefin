@@ -1991,7 +1991,7 @@ fn similar(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
                                         .to_string(),
                                 )
                             })
-                            .take(12)
+                            .take(if cfg!(feature = "tizen") { 8 } else { 12 })
                             .collect();
                         items
                             .into_iter()
@@ -2363,57 +2363,120 @@ fn cast(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
         .gap(16.0)
         .scroll_x()
         .scroll_edge_fade(20.0);
-    for person in detail.item.people.iter().take(16) {
+    let cast_cap = if cfg!(feature = "tizen") { 10 } else { 16 };
+    for person in detail.item.people.iter().take(cast_cap) {
         let role = person
             .role
             .clone()
             .unwrap_or_else(|| person.kind.clone().unwrap_or_else(|| "Cast".to_string()));
-        let image = s
-            .person_image_key(person)
-            .and_then(|key| super::poster_layers(s, &key, SurfaceFit::Fill))
-            .unwrap_or_else(|| {
-                el().w_full().h_full().fill(t.card).center().child(
-                    text(
-                        person
-                            .name
-                            .chars()
-                            .next()
-                            .map_or_else(|| "?".to_string(), |c| c.to_uppercase().to_string()),
-                    )
-                    .font(type_::section())
-                    .color(t.text_secondary),
-                )
-            });
+        let initial = || {
+            text(
+                person
+                    .name
+                    .chars()
+                    .next()
+                    .map_or_else(|| "?".to_string(), |c| c.to_uppercase().to_string()),
+            )
+            .font(type_::section())
+            .color(t.text_secondary)
+        };
+        let image_key = s.person_image_key(person);
+        let image_present = image_key
+            .as_deref()
+            .is_some_and(|key| s.images.contains_key(key));
+        let image_alpha = image_key
+            .as_deref()
+            .map_or(0.0, |key| s.image_alpha(key))
+            .to_bits();
         let person_id = person.id.clone();
-        let person_for_page = person.clone();
-        let key = format!("detail-cast-{person_id}");
-        // The portrait is the focus target, so Rune paints its ring on the circle itself: a
-        // wash over the whole column read as a blue box around the face and the credits. The
-        // focusable ring sits on an unclipped 80 pt circle; the image keeps its 76 pt clip.
-        let portrait = el()
-            .key(key)
-            .role("button")
-            .w(80.0)
-            .h(80.0)
-            .radius(40.0)
-            .center()
-            .hover(t.hover)
-            .motion(crate::theme::motion::CONTROL)
-            .focusable(true)
-            .focus_ring(theme::focus_width() + 1.0, 0.0, theme::ring())
-            .press_scale(0.97)
-            .cursor(rune::Cursor::Pointer)
-            .label(person.name.clone())
-            .on_press(move |s: &mut State| s.open_person(&person_for_page))
-            .child(
-                el().w(76.0)
+        let version = (
+            person.name.as_str(),
+            role.as_str(),
+            &person_id,
+            person.primary_image_tag.as_deref(),
+            image_key.as_deref(),
+            image_present,
+            image_alpha,
+            s.config.light_theme,
+            s.high_contrast,
+            s.text_scale.to_bits(),
+        );
+        let cast_card = rune::memo(format!("detail-cast-card-{person_id}"), version, || {
+            let person_id = person.id.clone();
+            let person_for_page = person.clone();
+            let key = format!("detail-cast-{person_id}");
+            // The portrait is the focus target, so Rune paints its ring on the circle itself: a
+            // wash over the whole column read as a blue box around the face and the credits.
+            let portrait = if cfg!(feature = "tizen") {
+                // The rounded image shader draws the circular portrait directly and the focusable
+                // button is that image itself: no wrapper box and no `clip_rounded` layer, so a cast
+                // rail paints in fewer nodes and never builds an offscreen clip pass.
+                let image = s.person_image_key(person).and_then(|key| {
+                    let image = s.images.get(&key)?;
+                    Some(
+                        el().w(76.0)
+                            .h(76.0)
+                            .radius(38.0)
+                            .pixels_fit(image.pixels(), SurfaceFit::Fill)
+                            .opacity(s.image_alpha(&key))
+                            .opacity_motion(crate::theme::motion::CONTROL),
+                    )
+                });
+                let face = image.unwrap_or_else(|| {
+                    el().w(76.0)
+                        .h(76.0)
+                        .radius(38.0)
+                        .fill(t.card)
+                        .center()
+                        .child(initial())
+                });
+                face.key(key)
+                    .role("button")
+                    .w(76.0)
                     .h(76.0)
                     .radius(38.0)
-                    .clip_rounded(38.0)
-                    .fill(t.card)
-                    .child(image),
-            );
-        rail = rail.child(
+                    .center()
+                    .focusable(true)
+                    .focus_ring(theme::focus_width() + 1.0, 0.0, theme::ring())
+                    .press_scale(0.97)
+                    .cursor(rune::Cursor::Pointer)
+                    .label(person.name.clone())
+                    .on_press(move |s: &mut State| s.open_person(&person_for_page))
+            } else {
+                let portrait_image = {
+                    let image = s
+                        .person_image_key(person)
+                        .and_then(|key| super::poster_layers(s, &key, SurfaceFit::Fill))
+                        .unwrap_or_else(|| {
+                            el().w_full()
+                                .h_full()
+                                .fill(t.card)
+                                .center()
+                                .child(initial())
+                        });
+                    el().w(76.0)
+                        .h(76.0)
+                        .radius(38.0)
+                        .clip_rounded(38.0)
+                        .fill(t.card)
+                        .child(image)
+                };
+                el().key(key)
+                    .role("button")
+                    .w(80.0)
+                    .h(80.0)
+                    .radius(40.0)
+                    .center()
+                    .hover(t.hover)
+                    .motion(crate::theme::motion::CONTROL)
+                    .focusable(true)
+                    .focus_ring(theme::focus_width() + 1.0, 0.0, theme::ring())
+                    .press_scale(0.97)
+                    .cursor(rune::Cursor::Pointer)
+                    .label(person.name.clone())
+                    .on_press(move |s: &mut State| s.open_person(&person_for_page))
+                    .child(portrait_image)
+            };
             col()
                 .w(96.0)
                 .gap(6.0)
@@ -2427,13 +2490,14 @@ fn cast(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
                         .truncate(),
                 )
                 .child(
-                    text(role)
+                    text(role.clone())
                         .font(type_::mono_caption())
                         .color(t.text_secondary)
                         .max_lines(1)
                         .truncate(),
-                ),
-        );
+                )
+        });
+        rail = rail.child(cast_card);
     }
     Some(
         col()

@@ -1980,7 +1980,7 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
         .outline(1.0, 0.0, t.card_border)
         .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.25))
         .t_shadow(6.0, 18.0, t.shadow_soft)
-        .scale(if focused { 1.05 } else { 1.0 })
+        .scale(if focused && !s.big_screen { 1.05 } else { 1.0 })
         .motion(theme::motion::HOVER)
         .matched(format!("poster-{focus_key}"))
         .matched_motion(theme::motion::DETAIL)
@@ -2688,46 +2688,72 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
     let match_id = format!("poster-{focus_key}");
     let focused = s.focused_key.as_deref() == Some(focus_key.as_str());
     let key = s.image_key(item);
-    let poster = key
-        .as_deref()
-        .and_then(|key| poster_layers(s, key, SurfaceFit::Fill))
-        .unwrap_or_else(|| placeholder(item, t));
-    let mut poster_box = el()
-        .w(CARD_W)
-        .h(CARD_H)
-        .radius(10.0)
-        .clip_rounded(10.0)
-        .fill(t.card)
-        .inset_edge()
-        .outline(1.0, 0.0, t.card_border)
-        .t_shadow(10.0, 24.0, t.shadow_soft)
-        .scale(if focused { 1.05 } else { 1.0 })
-        .motion(theme::motion::HOVER)
-        .matched(match_id.clone())
-        .matched_motion(theme::motion::DETAIL)
-        .animated_changes()
-        .child(
-            el().absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .fill(rune::Color::WHITE.alpha(0.055))
-                .group_opacity(0.0, 1.0),
-        )
-        .child(poster)
-        .child(
-            el().absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .t_linear_gradient(
-                    std::f32::consts::FRAC_PI_4,
-                    [
-                        (0.0, rune::Color::WHITE.alpha(0.10)),
-                        (0.45, rune::Color::TRANSPARENT),
-                    ],
-                )
-                .group_opacity(0.0, 1.0),
-        )
-        .child(
+    let poster = if cfg!(feature = "tizen") {
+        key.as_deref()
+            .and_then(|key| poster_layers_radius(s, key, SurfaceFit::Fill, Some(10.0)))
+            .unwrap_or_else(|| placeholder(item, t))
+    } else {
+        key.as_deref()
+            .and_then(|key| poster_layers(s, key, SurfaceFit::Fill))
+            .unwrap_or_else(|| placeholder(item, t))
+    };
+    let mut poster_box = el().w(CARD_W).h(CARD_H).radius(10.0);
+    if !cfg!(feature = "tizen") {
+        poster_box = poster_box
+            .fill(t.card)
+            .inset_edge()
+            .outline(1.0, 0.0, t.card_border);
+    }
+    if !cfg!(feature = "tizen") {
+        poster_box = poster_box.clip_rounded(10.0);
+    }
+    poster_box = poster_box.scale(if focused && !s.big_screen { 1.05 } else { 1.0 });
+    if !cfg!(feature = "tizen") {
+        poster_box = poster_box
+            .motion(theme::motion::HOVER)
+            .matched(match_id.clone())
+            .matched_motion(theme::motion::DETAIL)
+            .animated_changes();
+    }
+    // A TV focus is the outline alone: no hover fill or sheen, and skipping those decorative
+    // overlay nodes keeps a newly revealed rail cheap to build and paint.
+    if !cfg!(feature = "tizen") {
+        poster_box = poster_box
+            .child(
+                el().absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .fill(rune::Color::WHITE.alpha(0.055))
+                    .group_opacity(0.0, 1.0),
+            )
+            .child(poster)
+            .child(
+                el().absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .t_linear_gradient(
+                        std::f32::consts::FRAC_PI_4,
+                        [
+                            (0.0, rune::Color::WHITE.alpha(0.10)),
+                            (0.45, rune::Color::TRANSPARENT),
+                        ],
+                    )
+                    .group_opacity(0.0, 1.0),
+            );
+    } else {
+        poster_box = poster_box.child(poster);
+        if focused {
+            poster_box = poster_box.child(
+                el().absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .radius(10.0)
+                    .outline(2.0, -1.0, rune::Color::WHITE.alpha(0.62)),
+            );
+        }
+    }
+    if !cfg!(feature = "tizen") {
+        poster_box = poster_box.child(
             el().absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
@@ -2735,7 +2761,10 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
                 .outline(2.0, -1.0, rune::Color::WHITE.alpha(0.62))
                 .group_opacity(0.0, 1.0),
         );
-    poster_box = report_focused_rect(poster_box, s, &focus_key);
+    }
+    if !cfg!(feature = "tizen") {
+        poster_box = report_focused_rect(poster_box, s, &focus_key);
+    }
     // The silent hover preview: a trickplay frame from the item, drawn over its poster once
     // the pointer has rested. It is opt-in and has no audio track at all.
     if s.hover_preview_enabled
@@ -3059,21 +3088,27 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
         );
     }
     let title = item.series_name.as_deref().unwrap_or(&item.name);
-    col()
+    let mut cell = col()
         .key(focus_key.clone())
         .role("button")
         .w(CARD_W)
         .gap(6.0)
-        .radius(10.0)
-        .hover_group_focus()
-        .hover_motion(crate::theme::motion::HOVER, crate::theme::motion::HOVER)
+        .radius(10.0);
+    if !cfg!(feature = "tizen") {
+        cell = cell
+            .hover_group_focus()
+            .hover_motion(crate::theme::motion::HOVER, crate::theme::motion::HOVER);
+    }
+    cell = cell
         .focusable(true)
         // The poster draws its own edge (`focus_edge`) inside the art: a ring on the whole
         // cell also framed the title and, at 1.05 scale, no longer hugged the image.
         .no_focus_ring()
-        .press_scale(0.985)
-        .motion(crate::theme::motion::CONTROL)
-        .label(title.to_string())
+        .press_scale(0.985);
+    if !cfg!(feature = "tizen") {
+        cell = cell.motion(crate::theme::motion::CONTROL);
+    }
+    cell.label(title.to_string())
         .cursor(rune::Cursor::Pointer)
         .on_press({
             let item = item.clone();
@@ -3088,14 +3123,21 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
             }
         })
         .child(poster_box)
-        .child(
+        .child(if cfg!(feature = "tizen") {
+            // On the TV the single-line title keeps the card's text layout in the background
+            // prefetch path; a wrapped paragraph shapes synchronously on the first rail paint.
+            text(title.to_string())
+                .font(type_::card_title())
+                .color(t.text)
+                .truncate()
+        } else {
             // `.truncate()` forces `one_line` in Rune, so applying it after `max_lines(2)`
             // clipped every long title to one line. Two lines fit inside GRID_ROW_H.
             text(title.to_string())
                 .font(type_::card_title())
                 .color(t.text)
-                .max_lines(2),
-        )
+                .max_lines(2)
+        })
         .child(
             text(crate::home::subtitle(item))
                 .font(type_::meta())
@@ -3106,31 +3148,51 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
 
 /// A poster's blurred wash during its reveal fade, so a late answer reads as a focus pull.
 pub(super) fn poster_layers(s: &State, key: &str, fit: SurfaceFit) -> Option<El> {
+    poster_layers_radius(s, key, fit, None)
+}
+
+/// Like [`poster_layers`], optionally shaping the image itself on the rounded corner shader so a
+/// Tizen card needs no `clip_rounded` layer around its poster.
+pub(super) fn poster_layers_radius(
+    s: &State,
+    key: &str,
+    fit: SurfaceFit,
+    radius: Option<f32>,
+) -> Option<El> {
     let image = s.images.get(key)?;
-    let mut stack = el().w_full().h_full();
+    let art = |img: &rune::Pixels| {
+        let mut art = el().w_full().h_full();
+        if let Some(radius) = radius {
+            art = art.radius(radius);
+        }
+        art.pixels_fit(img, fit)
+            .opacity(s.image_alpha(key))
+            .opacity_motion(crate::theme::motion::CONTROL)
+    };
     // A fitted image is a logo with transparency: a blurred wash behind it would show through
     // the transparent parts as a smudge. Only opaque art gets the wash.
     if fit == SurfaceFit::Fill
         && s.image_alpha(key) < 1.0
         && let Some(wash) = s.placeholders.get(key)
     {
-        stack = stack.child(
-            el().absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .pixels_fit(wash, fit),
+        let wash_el = |img: &rune::Pixels| {
+            let mut art = el().absolute(0.0, 0.0).w_full().h_full();
+            if let Some(radius) = radius {
+                art = art.radius(radius);
+            }
+            art.pixels_fit(img, fit)
+        };
+        return Some(
+            el().w_full().h_full().child(wash_el(wash)).child(
+                wash_el(image.pixels())
+                    .opacity(s.image_alpha(key))
+                    .opacity_motion(crate::theme::motion::CONTROL),
+            ),
         );
     }
-    Some(
-        stack.child(
-            el().absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .pixels_fit(image.pixels(), fit)
-                .opacity(s.image_alpha(key))
-                .opacity_motion(crate::theme::motion::CONTROL),
-        ),
-    )
+    // A single opaque image fills its parent directly; the old full-size stack plus an absolute
+    // child added an extra layout/paint node per poster on every screen.
+    Some(art(image.pixels()))
 }
 
 /// `1 item`, `2 items` — a count line that never says "1 items".

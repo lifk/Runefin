@@ -40,6 +40,7 @@ struct Host {
     scale: f32,
     dirty: bool,
     animating: bool,
+    frame_deadline: Option<Instant>,
     wake_deadline: Option<Instant>,
     player_deadline: Option<Instant>,
 }
@@ -53,16 +54,23 @@ static FRAME_WAKE: AtomicBool = AtomicBool::new(false);
 const IDLE_POLL_MS: c_int = 50;
 
 fn frame_delay(host: &Host, now: Instant) -> c_int {
-    if host.animating || FRAME_WAKE.load(Ordering::Acquire) {
+    if FRAME_WAKE.load(Ordering::Acquire) {
         return 0;
     }
-    let Some(deadline) = host.wake_deadline else {
+    // EGL swap on the TV returns before the compositor has released the previous buffer, so a
+    // zero-delay animation loop blocks inside the next frame's present blit. Pace animations
+    // at 60 Hz with the shell timer instead and let input wakes preempt it immediately.
+    if !host.animating && host.wake_deadline.is_none() {
         return IDLE_POLL_MS;
-    };
+    }
+    let scheduled = host.wake_deadline.unwrap_or(now);
+    // Keep host-scheduled consecutive frames one display interval apart so the TV's deferred
+    // EGL buffer wait stays between frames rather than inside the next frame's present blit.
+    let deadline = host.frame_deadline.map_or(scheduled, |p| scheduled.max(p));
     if deadline <= now {
         return 0;
     }
-    let millis = deadline.duration_since(now).as_millis();
+    let millis = deadline.duration_since(now).as_micros().div_ceil(1000);
     millis.clamp(1, IDLE_POLL_MS as u128) as c_int
 }
 
@@ -187,17 +195,16 @@ pub unsafe extern "C" fn runefin_tizen_start(
     unsafe { std::env::set_var("RUNE_GPU_BACKEND", "gl") };
     // GLES has no sRGB texture-view alias; use Rune's single-tap GL image path.
     unsafe { std::env::set_var("RUNE_GL_SRGB_IMAGE_FAST", "1") };
+    // Whole-pixel scroll snapping keeps PaintKeep scroll-shift reuse on Tizen's fixed DPI.
+    if std::env::var_os("RUNE_SCROLL_PIXEL_SNAP").is_none() {
+        unsafe { std::env::set_var("RUNE_SCROLL_PIXEL_SNAP", "1") };
+    }
     unsafe { std::env::set_var("RUNE_GL_HOT_PIPELINES", "1") };
-    // Optional TV-side profiling: create /tmp/runefin-native-profile on the device to enable
-    // the backend/host frame counters and a removable shader-program cache under /tmp.
+    // Optional TV-side profiling: create /home/owner/.cache/runefin-native-profile on the
+    // device to enable the backend/host frame counters and a removable shader-program cache.
     if std::path::Path::new("/home/owner/.cache/runefin-native-profile").exists() {
         unsafe { std::env::set_var("RUNE_GLES_PROFILE", "1") };
-        unsafe {
-            std::env::set_var(
-                "RUNE_GLES_PROFILE_FILE",
-                "/home/owner/.cache/runefin-gles-profile.log",
-            )
-        };
+        unsafe { std::env::set_var("RUNE_GLES_PROFILE_FILE", "/tmp/runefin-gles-profile.log") };
         unsafe {
             std::env::set_var(
                 "RUNE_GLES_CACHE_DIR",
@@ -208,7 +215,7 @@ pub unsafe extern "C" fn runefin_tizen_start(
         unsafe {
             std::env::set_var(
                 "RUNEFIN_TIZEN_PROFILE_FILE",
-                "/home/owner/.cache/runefin-tizen-profile.log",
+                "/tmp/runefin-tizen-profile.log",
             )
         };
     }
@@ -216,6 +223,18 @@ pub unsafe extern "C" fn runefin_tizen_start(
     // whole dirty frames on Tizen (the host still skips idle ticks entirely).
     if std::env::var_os("RUNE_WHOLE_FRAMES").is_none() {
         unsafe { std::env::set_var("RUNE_WHOLE_FRAMES", "1") };
+    }
+    // Bound synchronous lazy text shaping inside a Tizen paint so a newly revealed paragraph
+    // cannot blow a whole 60 Hz frame; Rune's background text fill continues on follow-up frames.
+    if std::env::var_os("RUNE_PAINT_TEXT_FILL_BUDGET_US").is_none() {
+        unsafe {
+            std::env::set_var("RUNE_PAINT_TEXT_FILL_BUDGET_US", "1500");
+        }
+    }
+    if std::env::var_os("RUNE_TEXT_PREFETCH_VIEWPORTS").is_none() {
+        unsafe {
+            std::env::set_var("RUNE_TEXT_PREFETCH_VIEWPORTS", "8.0");
+        }
     }
     if profile_enabled() {
         profile_line("runefin-tizen start profile-enabled");
@@ -282,6 +301,7 @@ pub unsafe extern "C" fn runefin_tizen_start(
                     scale,
                     dirty: true,
                     animating: true,
+                    frame_deadline: None,
                     wake_deadline: None,
                     player_deadline: None,
                 });
@@ -331,6 +351,7 @@ pub extern "C" fn runefin_tizen_frame() -> c_int {
             };
             host.animating = frame.animating;
             let after = Instant::now();
+            host.frame_deadline = Some(after + Duration::from_micros(16_667));
             host.wake_deadline = frame.wake_after_secs.map(|seconds| {
                 if seconds.is_finite() && seconds > 0.0 {
                     after + Duration::from_secs_f64(seconds)
@@ -406,16 +427,20 @@ pub extern "C" fn runefin_tizen_key(code: c_int, pressed: c_int, repeat: c_int) 
         mods: Mods::default(),
     };
     with_host(|host| {
-        host.dirty = true;
         let runtime = host.host.runtime_mut();
-        if pressed != 0 {
+        let changed = if pressed != 0 {
             if repeat != 0 {
                 runtime.repeat_key(event);
             } else {
                 runtime.key(event);
             }
+            true
         } else {
-            let _ = runtime.key_up(event);
+            // A release with no pressed visual or key-up listener changes nothing on screen.
+            runtime.key_up(event)
+        };
+        if changed {
+            host.dirty = true;
         }
     });
 }

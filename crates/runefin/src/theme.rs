@@ -525,12 +525,18 @@ fn shadowed_with(
         main = main.max_lines(lines).w_full();
         layer = layer.w_full();
     }
-    let mut shadow_layer = el().absolute(0.0, 1.5).w_full().child(shadow);
-    // A blur pass per shadowed label is costly on the Tizen TV's GLES stack; a flat offset
-    // copy keeps the contrast without another layer.
-    if !cfg!(feature = "tizen") {
-        shadow_layer = shadow_layer.blur(2.0);
+    if cfg!(feature = "tizen") {
+        // A blur pass per shadowed label is costly on the Tizen TV's GLES stack; a flat offset
+        // copy keeps the contrast without another layer. Place the shadow text itself so the
+        // wrapper around it is one fewer node to lay out and paint.
+        let shadow = if lines.is_some() {
+            shadow.w_full()
+        } else {
+            shadow
+        };
+        return layer.child(shadow.absolute(0.0, 1.5)).child(main);
     }
+    let shadow_layer = el().absolute(0.0, 1.5).w_full().child(shadow).blur(2.0);
     layer.child(shadow_layer).child(main)
 }
 
