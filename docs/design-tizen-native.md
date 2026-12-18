@@ -1,11 +1,12 @@
 # Runefin on Tizen TV — native target design
 
-Status: **Phase 0 surface stack, the Phase 1 .NET shell and AVPlay overlay playback run on the
-S90C; the fixed 16.7 ms frame budget is still being tuned (detail-page scroll frames measure
-~65–115 ms, dominated by GLES `present` plus gradient/general-shader draw splitting; see
-`docs/research/39-tizen-native-frame-profile-2026-12-17.md`).** The target S90C reports `armv7l`,
-so the 32-bit `arm` probe and build come first. Nothing here changes the shipping web or desktop
-targets.
+Status: **Direct first-party EGL/GLES backend landed on the upstream `fe288ae75d` merge (fork
+`clean/2026-12-18`, Runefin pin `6007bf66d9`); the S90C installs, launches, renders and accepts
+D-pad input with no errors in the log, and host checks pass. Frame pacing is still being tuned:
+the earlier detail-page measurements (~65–115 ms) predate the migration and need re-measuring;
+the 2026-12-18 S90C smoke measured 17.8 ms mean over a 12-frame key sample (10.6–31.2 ms) and
+AVPlay was not re-tested in that pass.** The target S90C reports `armv7l`, so the 32-bit `arm`
+probe and build come first. Nothing here changes the shipping web or desktop targets.
 
 Date: 2026-12-10
 Target: Samsung Tizen 9.0 TVs from 2021 on; first device `TQ77S93CATXXC` (S90C 77").
@@ -70,9 +71,10 @@ On the S90C, Tizen 9.0:
 - `rn-tizen install <tpk> --author ... --distributor ... --device <tv:port> --launch`
   signs, installs and launches over the TV's sdb in a few seconds.
 
-Not yet validated: a Rust `cdylib` on the TV, wgpu on the `Evas_GL` surface, AVPlay and its
-compositing, frame timing. The react-native-tizen runtime proves the `.so` boundary on the
-same TV generation; the spike proves the host and the GL surface.
+Later phases validated the Rust `cdylib` on the TV, direct GLES/EGL host, AVPlay compositing
+and frame timing; see section 11 (Direct GLES migration verification, 2026-12-18) and
+`docs/research/37-tizen-native-phase0-2026-12-13.md`. The react-native-tizen runtime proves the
+`.so` boundary on the same TV generation; the spike proves the host and the GL surface.
 
 ## 4. Architecture
 
@@ -87,7 +89,7 @@ Tizen app (dotnet, profile tv)
 │  · AVPlay display rect / window hole for the video                │
 │                                                                   │
 │  librunefin_tizen.so (Rust, cdylib)                               │
-│   · Rune embedded host (wgpu GLES -> Evas_GL/wl_surface)          │
+│   · Rune embedded host (direct GLES/EGL -> Wayland wl_surface)          │
 │   · runefin: screens, state, Latest workers, API, theme           │
 │   · player_tizen: AVPlay (open, prepare, play, seek, tracks)      │
 └───────────────────────────────────────────────────────────────────┘
@@ -103,9 +105,9 @@ library is the real client.
   show through the video rect.
 - Calls the C surface probe (`packaging/tizen-native/native/src/runefin_tizen.c`) with the
   ElmSharp window handle to obtain its Wayland `wl_display`/`wl_surface`, then passes those
-  and `RunefinTizenConfig` to `runefin_tizen_start`. The library creates the wgpu GLES surface
-  from those raw handles and owns all drawing; the `GLView` path stays a fallback if Evas
-  overwrites the surface.
+  and `RunefinTizenConfig` to `runefin_tizen_start`. The library creates the direct EGL/GLES
+  Wayland surface from those raw handles and owns all drawing; the `GLView` path stays a
+  fallback if Evas overwrites the surface.
 - Schedules an `Ecore` timer with the delay returned by `runefin_tizen_frame` and calls it
   again when due. The library presents only for input, animation, a timer deadline or a
   worker wake, so a static screen does not redraw every display tick.
@@ -161,23 +163,37 @@ display/window pair. The Tizen target uses that existing path rather than a new 
   `ecore_evas_wayland2_window_get` → `ecore_wl2_window_display_get`/`ecore_wl2_display_get`
   and `ecore_wl2_window_surface_get`. (`ecore_evas_object_ecore_evas_get` only handles
   `ecore_evas_object_image_new` canvases and returns NULL for an ElmSharp window.) The library
-  registers the `wl_display` with Rune and `LayerHost::from_window_handle_app` creates the wgpu
-  GLES surface from those handles.
-- **GPU.** wgpu GLES on the Mali-G51; no Vulkan assumption. Tizen 9's EGL client extensions do
-  not include `EGL_EXT_platform_wayland`, and `EGL_DEFAULT_DISPLAY` exposes only 28 pbuffer
-  configs (no `EGL_WINDOW_BIT`). The window-capable display (28 configs, 16 with
-  `EGL_WINDOW_BIT`) is the one returned by `eglGetDisplay(wl_display)`, so the embedded Rune
-  path registers the raw display handle and `wgpu-hal` uses it for EGL on Wayland without
-  requiring the platform extension. `runefin_tizen_start` selects `RUNE_GPU_BACKEND=gl` with
-  native `std::env::set_var` (a .NET `Environment.SetEnvironmentVariable` does not update the
-  native environment); the `tizen` Cargo feature links `rune/gles`.
-- **Rune fork ceiling (2026-12-17).** Upstream Rune retired the vendored `wgpu`/`wgpu-hal`/`naga`
-  stack and moved to direct Metal/DX12/Vulkan/WebGPU backends with no GLES backend. The fork is
-  pinned at upstream `c7fd356877` (the last commit that still carries wgpu + GLES) merged into
-  `clean/2026-12-17` as `ec2f6e8d31`; latest upstream (`ba666bb26b`, 1,057 commits newer at that
-  point) cannot be merged without building a direct GLES backend. See
-  `docs/research/40-rune-upgrade-and-divergence-2026-12-17.md` for the divergence numbers and the
-  options; do not run `scripts/upstream-sync.sh` blindly until that decision is made.
+  registers the `wl_display` with Rune and `LayerHost::from_window_handle_app` creates the
+  direct EGL/GLES Wayland surface from those handles.
+- **GPU.** Direct first-party GLES/EGL backend (`crates/rune-gpu/src/gles`, `rune-gpu/gles-tizen`,
+  exposed as `rune/gles`) on the Mali-G51; no Vulkan assumption. Tizen 9 lacks
+  `EGL_EXT_platform_wayland`, and `EGL_DEFAULT_DISPLAY` exposes only 28 pbuffer configs (no
+  `EGL_WINDOW_BIT`); the window-capable display is the one returned by
+  `eglGetDisplay(wl_display)`, so the embedded Rune host registers the raw display handle and the
+  backend selects window configs on that display (`wl_egl_window` + EGL window surface,
+  transparent alpha when advertised, GLES 3.0+). `runefin_tizen_start` selects
+  `RUNE_GPU_BACKEND=gl` with native `std::env::set_var` (a .NET
+  `Environment.SetEnvironmentVariable` does not update the native environment); the `tizen`
+  Cargo feature links `rune/gles`.
+- **Backend shape (2026-12-18).** The backend loads `libEGL.so.1` and `libwayland-egl.so.1` at
+  runtime (`khronos-egl` dynamic + `glow`), translates WGSL to GLSL ES 300/310/320 with Naga
+  (`ADJUST_COORDINATE_SPACE`) and remaps uniform/sampler bindings after link, and executes
+  command buffers synchronously under a per-device GL lock. WebGPU textures/buffers are
+  zero-initialized, render passes use temporary FBOs, sRGB/linear view-format aliases are
+  handled for sampling and render targets, and the swapchain renders to an internal texture/FBO
+  and blits with reversed Y into the EGL window at present. Compute pipelines and external
+  textures are intentionally unimplemented: the Tizen app uses AVPlay's video plane behind a
+  transparent hole. The fork GL fast paths (`RUNE_GL_SRGB_IMAGE_FAST`,
+  `RUNE_GL_HOT_PIPELINES`) are carried by the render side.
+- **Fork pin (2026-12-18).** Upstream retired the vendored wgpu/wgpu-hal/naga stack and moved to
+  direct Metal/DX12/Vulkan/WebGPU backends. The fork now merges upstream `fe288ae75d` as
+  `3b2486b347` on `clean/2026-12-18` and adds this direct GLES backend (plus `6007bf66d9` so
+  downstream `rune/test-support` forwards `rune-runtime/test-helpers`). Runefin pins
+  `6007bf66d9ba60cd63b0108e11656e706baf0113`, drops the old `[patch.crates-io]` wgpu/wgpu-hal/
+  naga entries, and enables the new upstream gates on its Rune dependency (`uber-shaders`,
+  `layer-effects`, `partial-damage`, `retained-paint`, `desktop-shell`, `animated`,
+  `svg-raster`, `text-edit`, `virtual-list`, plus `rune/gles` on Tizen). See
+  `docs/research/40-rune-upgrade-and-divergence-2026-12-17.md`.
 - **Frames.** `LayerHost::frame()` renders into the surface and reports whether it drew,
   whether animation continues, and the next wake deadline. `runefin_tizen_frame` gates the
   call on input/dirty state, `animating`, the wake deadline and a worker-wake flag, and
@@ -260,7 +276,8 @@ and starts in under a second, with no server transcode.
 - Video start target: **< 1 s** for a 4K HEVC/HDR file, direct via AVPlay.
 - D-pad: no frame over 32 ms; 60 fps at rest.
 
-Measured on the S90C (1920×1080, 60 Hz surface, TV GLES):
+Measured on the S90C (1920×1080, 60 Hz surface, TV GLES). The items below were recorded before
+the 2026-12-18 direct-GLES migration unless noted; re-measure on the new backend:
 
 - **Tizen paint budget.** `theme::TvPaint` routes box shadows, chip sheens and radial glows to
   no-ops on the `tizen` feature and replaces scrim gradients with flat translucent fills
@@ -360,7 +377,7 @@ Process rules (from `AGENTS.md`):
 
 | Phase | Work | Exit criterion |
 | --- | --- | --- |
-| **0. Surface (2–3 days)** | Rust `cdylib` + wgpu creates/clears the ELM GLView; loaded by the .NET shell. | A visible colour on the TV, `frame()` at 60 Hz, no crash. If this fails, stop. |
+| **0. Surface (2–3 days)** | Rust `cdylib` + direct GLES/EGL creates/clears the Wayland surface; loaded by the .NET shell. | A visible colour on the TV, `frame()` at 60 Hz, no crash. If this fails, stop. |
 | **1. Host (1–2 weeks)** | Tizen arm in Rune's embedded host; C ABI; input/lifecycle; the existing app runs on the TV. | Home, detail and library screens; D-pad and Back; 60 fps; no frame over 32 ms. |
 | **2. Video (2–4 weeks)** | `player_tizen` over AVPlay; OSD; audio/subtitle tracks; seek; reporting; video hole. | A 4K HDR film starts < 1 s, plays HDR with audio, seeks, stops, and reports progress. |
 | **3. Package (1–2 weeks)** | Shell + Rust `.tpk`; signing; CI cross build; suspend/resume; cold start. | Clean install on the TV; cold launch < 1.5 s; suspend/resume; no crashes. |
@@ -373,12 +390,12 @@ and this document is closed.
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
-| wgpu cannot use the `Evas_GL`/`wl_surface` context | Blocks the port | Phase 0; fall back to raw GLES/`glow` and a custom wgpu surface, or stop |
+| Direct GLES cannot use the `wl_surface`/EGL display | Blocks the port | Phase 0; validate window configs on `eglGetDisplay(wl_display)`, raw GLES/`glow` surface |
 | Rune's embedded host is Apple/Android-gated | Medium | Use the existing raw-Wayland `LayerHost` path behind the `tizen` feature; no new Rune arm needed |
 | AVPlay plane/hole compositing is wrong | Video invisible or covers the OSD | Follow RN's `VideoHoles`; test with a local video before the server |
 | Tizen 6.0 cross toolchain on this host | Build friction | Ubuntu container or the rootstrap packages; document the exact toolchain |
 | Rune rev bump churn | Process cost | One standalone bump per phase; the app pin stays on a tested commit |
-| Mali-G51 at 60 fps with wgpu GLES | Medium | Measure in Phase 1; the web renderer already held 60 fps on the same GPU |
+| Mali-G51 at 60 fps with the direct GLES backend | Medium | Re-measure after the migration; the renderer already held 60 fps on the same GPU |
 | Store acceptance of a .NET shell with a native lib | Low | The category is accepted; native libs are allowed on 2021+ TVs |
 | Pre-2021 TVs | Scope | Web fallback; no native package |
 | Signing/certificate rotation | Release friction | Keep the profile/DUID process documented; a CI signing step |
@@ -406,7 +423,7 @@ and this document is closed.
    `runefin-tizen` cdylib; no new Rune `target_os` arm is needed.
 3. **AVPlay vs HTML5:** AVPlay for the native target; the web app keeps the browser player.
 4. **Video plane:** AVPlay under the window with a hole (recommended) vs importing frames
-   into wgpu (loses HDR and adds a copy).
+   into Rune/GLES (loses HDR and adds a copy).
 5. **UI resolution:** 1920×1080 first; use the TV's 4K UI plane only if the layout and text
    scale justify it.
 6. **Architectures:** armv7 (`arm`) first; the target S90C reports `armv7l`. aarch64 remains the
@@ -427,19 +444,50 @@ Build only:
 Runtime, provided by the TV:
 
 - The Tizen .NET runtime, EFL/Elementary, Evas/EGL/GLES, AVPlay.
-- Rune and wgpu, statically in `librunefin_tizen.so`.
+- Rune and its direct GLES/EGL backend (`glow`, `khronos-egl` dynamic, `naga`) statically in
+  `librunefin_tizen.so`; `libEGL`/`libwayland-egl` from the TV are loaded at runtime.
 
 No async runtime, web view or second render stack is added. The app's existing crates and
 the Rune feature set are reused.
 
-## 11. References
+## 11. Direct GLES migration verification (2026-12-18)
+
+- **Fork/backend host checks.** `cargo check -p rune --all-targets --features gles` passes;
+  `cargo test -p rune-gpu --features gles-tizen --test gles_backend` passes 3/3 (fragment-origin
+  readback, integer texture + group-1 uniform, vertical texture copy/offset). Rune render suite
+  under `--features gles`: 989 passed, 12 ignored, 14 failed; the failures are pre-existing
+  baseline/known issues on this host (the same categories reproduce on the default Vulkan
+  backend: atlas/prefix reset tests, compact-glyph 1-LSB parity, IGPU layer-spare policy,
+  encoder-lifecycle child tests, precompiled metallib/WGSL freshness, device-limit tests, plus
+  one parallel image-upload test that passes alone).
+- **Runefin app checks.** `scripts/check.sh` passes: guardrails, formatting, clippy `-D
+  warnings`, `jellyfin-api` 54 passed, `seerr-api` 25 passed, `runefin` 521 passed / 27 ignored,
+  `runefin-tizen` 3 passed, and optimized host `cargo build --release -p runefin`.
+  `cargo check -p runefin-web --target wasm32-unknown-unknown` passes. `scripts/snapshots.sh`
+  rewrites the 14 core PNGs with small differences from the upstream merge (≤4/255 channel,
+  ~0.1–0.2% of pixels).
+- **TV.** `packaging/tizen-native/build-shell.sh arm` builds
+  `packaging/tizen-native/out/org.runefin.app-arm.tpk`; `rn-tizen install --launch` installs on
+  the S90C, `Runefin.dll` stays alive, `/tmp/runefin-native.log` shows frames drawing and D-pad
+  key injection triggering redraws, with no errors/panics in the log. The prior
+  performance/painting instrumentation remains valid for the next tuning pass; AVPlay and a full
+  re-measurement are still pending.
+- **Known stale artifacts.** The fork-modified media `video.wgsl` has not been recompiled into
+  the precompiled DXBC/Metal archives (`crates/rune-media-surface/shaders/dxbc/video.*.dxbc`,
+  `dxbc_hash.rs`, `dxbc_table.rs`, `shaders/metal/video_native*.metallib`, `metal_table.rs`);
+  regenerating them needs Windows FXC / macOS Metal. Tizen's AVPlay path does not use those
+  artifacts. Compute pipelines and external texture bindings are intentional GLES-backend
+  stubs (Runefin Tizen draws AVPlay behind a transparent hole).
+
+## 12. References
 
 - `docs/research/36-tizen-9-packaging-2026-12-08.md` §7a–7c — the TV measurements, the
   .NET/EFL spike, the exact build/sign recipe and its traps.
 - `docs/design.md` — the app contract; `docs/engineering.md` §8 — the web build and its
   measured limits.
 - Rune `crates/rune/src/platform/embed.rs` — the host-owned-window frame host this design
-  extends; `platform/web` — the current browser target; `rune-media` — the player surfaces.
+  extends; `crates/rune-gpu/src/gles` — the direct EGL/GLES backend; `platform/web` — the
+  current browser target; `rune-media` — the player surfaces.
 - `AGENTS.md` — the Rune pin, no-blocking, test and snapshot rules.
 - KROMA, “How we made React Native run natively on Samsung TVs” — the .NET shell + native
   library model and the 1.2 s vs 2.1 s / 50 fps reference numbers.

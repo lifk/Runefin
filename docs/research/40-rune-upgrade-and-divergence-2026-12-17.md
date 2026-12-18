@@ -1,5 +1,10 @@
 # Rune upgrade and fork divergence — 2026-12-17
 
+> **Update (2026-12-18):** resolved by merging upstream `fe288ae75d` as `3b2486b347` on
+> `clean/2026-12-18` and adding a first-party direct EGL/GLES backend in `rune-gpu` (follow-up
+> `6007bf66d9`). Runefin is pinned at `6007bf66d9ba60cd63b0108e11656e706baf0113`. The original
+> analysis below is kept as the decision record; see "Resolution" at the end.
+
 Follow-up to `docs/research/38-rune-upstream-community-review-2026-12-15.md` and the Tizen
 performance work in `docs/research/39-tizen-native-frame-profile-2026-12-17.md`.
 
@@ -38,7 +43,7 @@ performance work in `docs/research/39-tizen-native-frame-profile-2026-12-17.md`.
 | Merged fork commit | `ec2f6e8d31f68ac23cdd49c4e60d1295ac47b5dc` on `clean/2026-12-17` |
 | New fork delta vs `c7fd356877` | 85 files, +1,198/−157 |
 | Fork delta by area | `rune` 44 files +551/−46; render 29 files +272/−80; media 7 files +105/−15; vendored wgpu-hal 3 files +214/−15; PORTING.md +56/−1 |
-| Upstream commits not taken | 1,057 (`c7fd356877..ba666bb26b`) |
+| Upstream commits not taken | 1,057 (`c7fd356877..ba666bb26b`), later fully taken through `fe288ae75d` in the 2026-12-18 resolution below |
 
 ## What the c7fd upgrade changed and how conflicts were resolved
 
@@ -199,3 +204,52 @@ wgpu-hal patch stack.
    on the upgraded pin: replace/cheapen `t_soft_scrim` gradients, fix `ImageFast`'s GLES fallback,
    profile `runtime` and `EmbedDamage::prepare`, and check the new upstream text/renderer fixes
    do not regress the TV.
+
+## Resolution — direct GLES backend (2026-12-18)
+
+Upstream `fe288ae75d` is merged into the fork as `3b2486b347` on `clean/2026-12-18`
+(1,064 commits after `c7fd356877`), with a new first-party EGL/GLES backend instead of the
+retired wgpu stack. Follow-up `6007bf66d9` makes `rune/test-support` forward
+`rune-runtime/test-helpers` for downstream tests. Runefin pins
+`6007bf66d9ba60cd63b0108e11656e706baf0113`, drops the old `[patch.crates-io]` lines, and
+enables the new upstream gates on its Rune dependency: `uber-shaders`, `layer-effects`,
+`partial-damage`, `retained-paint`, `desktop-shell`, `animated`, `svg-raster`, `text-edit`,
+`virtual-list`, plus `rune/gles` on the Tizen feature. Runefin's tests also need a
+`rune/test-support` dev-dependency (and `focused_key`/accessibility JSON types adapted to the
+new upstream API).
+
+- **Backend location/design.** `crates/rune-gpu/src/gles/{mod,egl,resources,shader,command}.rs`,
+  selected by `rune-gpu/gles-tizen` (`glow 0.17`, `khronos-egl 6.0.0` dynamic, `naga 30.0.2`
+  `wgsl-in`/`glsl-out`), exposed to apps as `rune/gles`. The old fork behaviour is preserved:
+  raw Wayland display handle registration, EGL window config selection on
+  `eglGetDisplay(wl_display)`, transparent alpha configs when advertised, GLES 3.0+ only,
+  `RUNE_GL_SRGB_IMAGE_FAST` and `RUNE_GL_HOT_PIPELINES` render gates, HDR/media patches and the
+  generated SPIR-V archives.
+- **How it maps WebGPU.** WGSL is translated through Naga GLSL ES 300/310/320 with
+  `ADJUST_COORDINATE_SPACE`; pipeline constants/overrides are processed before emission;
+  bindings/samplers are remapped post-link. Buffers/textures are zero-initialized; render
+  passes use temporary FBOs; partial mip views are copied to transient complete textures;
+  sRGB/linear `view_formats` are aliased for sampling and render targets (with copy-back on
+  pass end); the swapchain renders to an internal texture/FBO and presents via a Y-flipped
+  blit; command buffers execute synchronously under a per-device GL context lock. Compute
+  pipelines and external texture bindings are intentional stubs (Tizen's player uses AVPlay's
+  plane behind a transparent hole).
+- **Host verification.** `cargo check -p rune --all-targets --features gles` passes;
+  `cargo test -p rune-gpu --features gles-tizen --test gles_backend` passes 3/3;
+  `cargo test -p rune --lib --features gles render::` passes 989 with 14 failures on this host.
+  Those remaining failures reproduce in the default Vulkan backend or are known stale/baseline
+  issues (atlas/prefix reset tests, compact-glyph 1-LSB parity, IGPU layer-spare policy,
+  encoder lifecycle children, precompiled metallib freshness, device-limit tests; one parallel
+  image-upload test passes alone). No GLES-specific failures remain.
+- **Runefin verification.** `scripts/check.sh` passes (guardrails, format, clippy `-D warnings`,
+  `jellyfin-api` 54, `seerr-api` 25, `runefin` 521 passed/27 ignored, `runefin-tizen` 3,
+  release build); `scripts/snapshots.sh` regenerates the 14 core PNGs with small upstream-merge
+  differences (≤4/255 channel); `cargo check -p runefin-web --target wasm32-unknown-unknown`
+  passes; the armv7 TPK builds and installs/launches on the S90C with no errors and D-pad input
+  drawing frames (~17.8 ms mean over a 12-frame sample; AVPlay/full perf re-measurement still
+  pending).
+- **Stale precompiled media artifacts.** Fork-modified `video.wgsl` has not been recompiled
+  into `crates/rune-media-surface/shaders/dxbc/video.*.dxbc` + `dxbc_hash.rs`/`dxbc_table.rs`
+  or the Metal `video_native*.metallib` + `metal_table.rs`; regeneration needs Windows FXC /
+  macOS Metal. This is the known `dxbc_archive_tests`/metallib freshness caveat and does not
+  affect Tizen AVPlay playback.
