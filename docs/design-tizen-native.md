@@ -233,7 +233,10 @@ display/window pair. The Tizen target uses that existing path rather than a new 
   persists an explicit On/Off choice and `Cx::reduced_motion` lands springs immediately.
 - **Input.** The shell maps remote keys to the stable `RUNEFIN_TIZEN_KEY_*` constants; the
   library translates them to `rune::KeyEvent` and feeds the app's `on_key`/runtime exactly as
-  the web and desktop entries do. Pointer actions are translated the same way.
+  the web and desktop entries do. Pointer actions are translated the same way. While an
+  in-app player is active but its OSD is hidden, direction keys fall through to the player
+  handler rather than being swallowed by the route underneath, revealing the OSD and
+  scrubbing/seeking immediately.
 - **Lifecycle.** Pause detaches the surface; resume reattaches it to the stored Wayland
   handles and marks dirty. The app's `poll` keeps its state; no work on the UI thread. On the
   S90C foregrounding another app stopped Runefin frames and relaunching it resumed drawing
@@ -498,7 +501,7 @@ the Rune feature set are reused.
   backdrop blur sampling another mip of an attached render target) were fixed in `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1`;
   no GLES-specific failure remains.
 - **Runefin app checks.** `scripts/check.sh` passes: guardrails, formatting, clippy `-D
-  warnings`, `jellyfin-api` 54 passed, `seerr-api` 25 passed, `runefin` 522 passed / 27
+  warnings`, `jellyfin-api` 54 passed, `seerr-api` 25 passed, `runefin` 523 passed / 27
   ignored, `runefin-tizen` 3 passed, and optimized host `cargo build --release -p runefin`.
   `cargo check -p runefin-web --target wasm32-unknown-unknown` passes.
   `scripts/snapshots.sh` rewrites the core PNGs with intended changes (focus-scale removal

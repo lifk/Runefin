@@ -376,7 +376,7 @@ swapchain presentation and left visual polish (P7) untouched.
   position/duration are cached atomically and refreshed on that worker every 100 ms, so AVPlay
   calls no longer hold the UI frame; Drop sends a wake message so teardown joins promptly.
   `scripts/check.sh` passes (guardrails, fmt, clippy `-D warnings`, `jellyfin-api` 54,
-  `seerr-api` 25, `runefin` 522 / 27 ignored, `runefin-tizen` 3, release build);
+  `seerr-api` 25, `runefin` 523 / 27 ignored, `runefin-tizen` 3, release build);
   `cargo check -p runefin-web --target wasm32-unknown-unknown` passes.
 - **Final S90C result (2026-12-18).** On the official Tizen TPK the fixed D-pad sequence
   (`Up x4, Down x4, Right x3, Left, Down, Right, Left`) over its 14 steady key frames (after
