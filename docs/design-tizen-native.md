@@ -279,10 +279,15 @@ and starts in under a second, with no server transcode.
   thread, wires completed/error/buffering callbacks, and covers open/prepare, play/pause,
   seek, rate, volume/mute, position, duration, buffering, audio-track selection and stop.
   Main-thread display setup is queued to the frame timer from the network worker that starts
-  playback. Blocking AVPlay controls (pause/play, seek, rate, volume/mute, audio-track select)
-  are queued FIFO on an ordered `avplay-controls` worker; position and duration are cached
-  atomically and refreshed on that worker every 100 ms, with a stop message waking teardown
-  so no AVPlay call blocks the UI frame.
+  playback. AVPlay controls (pause/play, seek, rate, volume/mute, audio-track select) run on
+  one ordered `avplay-controls` worker; position and duration are cached atomically and
+  refreshed on that worker every 100 ms, with a stop message waking teardown so no AVPlay call
+  blocks the UI frame. Seeks are different from the other controls: `set_play_position` is
+  asynchronous and rejects another seek (or pause/start) before `player_seek_completed_cb`,
+  so the worker serializes one seek at a time and keeps only the newest target from a 70 ms
+  burst window (consecutive seeks coalesce latest-wins; non-seek controls stay in order). While
+  playing, the worker pauses before the keyframe seek and resumes after completion; that cut
+  the S90C's seek completion wait, and avoids AVPlay error `-26476511` on rapid scrubbing.
 - The video is a TV plane **below** the app window. The shell sets `Window.Alpha = true` and
   gives the player the ElmSharp window handle. The `tizen` in-app view skips the Rune video
   surface and full-screen black fill, reports its laid-out video rect in logical points, and
@@ -521,7 +526,7 @@ the Rune feature set are reused.
   no GLES-specific failure remains.
 - **Runefin app checks.** `scripts/check.sh` passes: guardrails, formatting, clippy `-D
   warnings`, `jellyfin-api` 55 passed, `seerr-api` 25 passed, `runefin` 524 passed / 27
-  ignored, `runefin-tizen` 3 passed, and optimized host `cargo build --release -p runefin`.
+  ignored, `runefin-tizen` 4 passed, and optimized host `cargo build --release -p runefin`.
   `cargo check -p runefin-web --target wasm32-unknown-unknown` passes.
   `scripts/snapshots.sh` rewrites the core PNGs with intended changes (focus-scale removal
   on big-screen cards/hub and the pin's 1-LSB render parity); `scripts/snapshots.sh --all`
@@ -548,7 +553,7 @@ the Rune feature set are reused.
   in both themes. Tizen frosted panels (shortcuts, card menu, player panels, pills and toast) use
   the solid card surface and skip backdrop blur, and the nav rail uses solid `bg` without blur,
   so nothing ghosts through where the TV has no blur. `scripts/check.sh` passes (524 tests,
-  27 ignored; api 55; seerr 25; runefin-tizen 3; clippy/fmt/guardrails/release);
+  27 ignored; api 55; seerr 25; runefin-tizen 4; clippy/fmt/guardrails/release);
   `cargo check -p runefin --features tizen --all-targets` passes; the core snapshots
   `home`, `home-big`, `focus-card-big` and `rail-focus-big` are updated and all 156 scenes
   render. The final arm TPK is installed and launched cleanly on the S90C (no native error log).
@@ -557,6 +562,15 @@ the Rune feature set are reused.
   and compiles=0. The residual first-reveal detail-section paint spikes still put the
   second-largest/p95-frame in some runs at 16.8–19.6 ms (slightly over the 16.7 ms target
   though under the 32 ms max gate), with the same pass/draw/resource counts as P0-P6.
+- **AVPlay scrub speed (2026-12-19).** Seek requests now coalesce through a 70 ms
+  latest-wins window, serialize on `player_seek_completed_cb`, and pause before the keyframe
+  seek / resume after completion when playback was running. On the S90C (Ant-Man 4K HEVC
+  DirectPlay): a playing seek dropped from ~745-933 ms total (call ~180-196 ms + completion
+  wait ~563-737 ms) to ~234 ms (pause 9 ms + call 80 ms + completion wait 82 ms + resume
+  63 ms). Six rapid preview/commit pairs issued four AVPlay seeks (two coalesced) with 60-123 ms
+  completion waits, and no `-26476511`/error log; playback kept advancing after the burst.
+  The control worker keeps pause/start/seek ordering behind an active seek and wakes teardown
+  from the wait.
 - **Known stale artifacts.** The fork-modified media `video.wgsl` has not been recompiled into
   the precompiled DXBC/Metal archives (`crates/rune-media-surface/shaders/dxbc/video.*.dxbc`,
   `dxbc_hash.rs`, `dxbc_table.rs`, `shaders/metal/video_native*.metallib`, `metal_table.rs`);

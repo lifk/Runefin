@@ -203,6 +203,11 @@ struct Shared {
     error: Mutex<Option<String>>,
     start: Mutex<StartState>,
     cv: Condvar,
+    /// AVPlay delivers seek completion asynchronously. Only one seek may be in flight at a
+    /// time; the worker waits on this before issuing the next one.
+    seek_done: Mutex<bool>,
+    seek_cv: Condvar,
+    closing: AtomicBool,
     rect: Mutex<Option<[c_int; 4]>>,
     visible: AtomicBool,
 }
@@ -225,6 +230,9 @@ impl Shared {
                 failed: None,
             }),
             cv: Condvar::new(),
+            seek_done: Mutex::new(true),
+            seek_cv: Condvar::new(),
+            closing: AtomicBool::new(false),
             rect: Mutex::new(None),
             visible: AtomicBool::new(false),
         }
@@ -252,7 +260,11 @@ impl Shared {
         {
             start.failed = Some(message);
         }
+        if let Ok(mut done) = self.seek_done.lock() {
+            *done = true;
+        }
         self.cv.notify_all();
+        self.seek_cv.notify_all();
         self.wake();
     }
 }
@@ -290,6 +302,19 @@ unsafe extern "C" fn on_error(code: c_int, data: *mut c_void) {
     shared.set_error(format!("AVPlay error {code}"));
 }
 
+unsafe extern "C" fn on_seek_completed(data: *mut c_void) {
+    if data.is_null() {
+        return;
+    }
+    // SAFETY: data is the Shared pointer kept alive by Playback until destroy.
+    let shared = unsafe { &*(data as *const Shared) };
+    if let Ok(mut done) = shared.seek_done.lock() {
+        *done = true;
+    }
+    shared.seek_cv.notify_all();
+    shared.wake();
+}
+
 unsafe extern "C" fn on_buffering(percent: c_int, data: *mut c_void) {
     if data.is_null() {
         return;
@@ -321,7 +346,141 @@ type ControlTask = Box<dyn FnOnce() + Send>;
 
 enum ControlMessage {
     Task(ControlTask),
+    Seek(c_int),
     Stop,
+}
+
+/// Brief coalescing window for a seek burst: each newer target extends the window, so a
+/// continuous scrub/step burst waits for the user to settle and sends only the final target
+/// once instead of blocking the AVPlay worker on every intermediate position. A non-seek
+/// control in front of later seeks is kept in order (returned to `deferred`), so pause/play or
+/// teardown never overtake an earlier seek.
+fn wait_for_newer_seek(
+    mut target: c_int,
+    rx: &std::sync::mpsc::Receiver<ControlMessage>,
+    deferred: &mut std::collections::VecDeque<ControlMessage>,
+    window: Duration,
+) -> (c_int, usize) {
+    let mut dropped = 0;
+    let mut deadline = Instant::now() + window;
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        match rx.recv_timeout(deadline.saturating_duration_since(now)) {
+            Ok(ControlMessage::Seek(newer)) => {
+                target = newer;
+                dropped += 1;
+                deadline = Instant::now() + window;
+            }
+            Ok(other) => {
+                deferred.push_back(other);
+                break;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    (target, dropped)
+}
+
+struct SeekOutcome {
+    call_ms: f64,
+    wait_ms: f64,
+    completed: bool,
+    rc: c_int,
+    pause_ms: f64,
+    resume_ms: f64,
+}
+
+/// Serialize one AVPlay seek. The API is asynchronous: the next seek, pause or start before
+/// the completion callback returns PLAYER_ERROR_SEEK_FAILED (-26476511) or
+/// PLAYER_ERROR_INVALID_OPERATION. Wait for completion (bounded, and interruptible by
+/// teardown) so the worker can safely coalesce any newer targets while a seek is in flight.
+fn issue_seek(shared: &Arc<Shared>, milliseconds: c_int) -> SeekOutcome {
+    let mut outcome = SeekOutcome {
+        call_ms: 0.0,
+        wait_ms: 0.0,
+        completed: false,
+        rc: 0,
+        pause_ms: 0.0,
+        resume_ms: 0.0,
+    };
+    if shared.closing.load(Ordering::Acquire) {
+        return outcome;
+    }
+    let Some(handle) = shared.handle() else {
+        return outcome;
+    };
+    let Ok(api) = api() else {
+        return outcome;
+    };
+    // Pausing before a seek cuts AVPlay's completion time roughly in half on the S90C; the
+    // pause/start order also matches the API's "no controls during a seek" contract.
+    let resume_after = !shared.paused.load(Ordering::Acquire);
+    let pause_started = Instant::now();
+    let did_pause = if resume_after {
+        // SAFETY: handle is live and no seek is in flight on this serialized worker.
+        unsafe { (api.pause)(handle) == 0 }
+    } else {
+        false
+    };
+    outcome.pause_ms = pause_started.elapsed().as_secs_f64() * 1000.0;
+    if let Ok(mut done) = shared.seek_done.lock() {
+        *done = false;
+    }
+    let data = Arc::as_ptr(shared) as *mut c_void;
+    let call_started = Instant::now();
+    // SAFETY: handle is live; shared stays alive until Playback drops after this worker joins.
+    let rc = unsafe {
+        (api.set_play_position)(handle, milliseconds, false, Some(on_seek_completed), data)
+    };
+    outcome.rc = rc;
+    outcome.call_ms = call_started.elapsed().as_secs_f64() * 1000.0;
+    let resume = |outcome: &mut SeekOutcome| {
+        if did_pause && !shared.paused.load(Ordering::Acquire) {
+            let started = Instant::now();
+            // SAFETY: the previous seek completed (or never started), so start is valid.
+            unsafe {
+                (api.start)(handle);
+            }
+            outcome.resume_ms = started.elapsed().as_secs_f64() * 1000.0;
+        }
+    };
+    if rc != 0 {
+        if let Ok(mut done) = shared.seek_done.lock() {
+            *done = true;
+        }
+        shared.seek_cv.notify_all();
+        resume(&mut outcome);
+        return outcome;
+    }
+    let wait_started = Instant::now();
+    let deadline = wait_started + Duration::from_secs(3);
+    if let Ok(mut done) = shared.seek_done.lock() {
+        while !*done && !shared.closing.load(Ordering::Acquire) {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let wait = deadline.saturating_duration_since(now);
+            let (guard, result) = shared
+                .seek_cv
+                .wait_timeout(done, wait)
+                .unwrap_or_else(|error| error.into_inner());
+            done = guard;
+            if result.timed_out() {
+                break;
+            }
+        }
+        outcome.completed = *done;
+    }
+    outcome.wait_ms = wait_started.elapsed().as_secs_f64() * 1000.0;
+    if outcome.completed {
+        resume(&mut outcome);
+    }
+    outcome
 }
 
 /// Queries AVPlay's clock on the player worker thread and publishes a cached value for the UI.
@@ -365,12 +524,42 @@ impl Playback {
         let join = std::thread::Builder::new()
             .name("avplay-controls".into())
             .spawn(move || {
+                let mut deferred: std::collections::VecDeque<ControlMessage> =
+                    std::collections::VecDeque::new();
                 loop {
-                    match rx.recv_timeout(Duration::from_millis(100)) {
-                        Ok(ControlMessage::Task(task)) => task(),
-                        Ok(ControlMessage::Stop) => return,
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                    let message = if let Some(message) = deferred.pop_front() {
+                        message
+                    } else {
+                        match rx.recv_timeout(Duration::from_millis(100)) {
+                            Ok(message) => message,
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                refresh_clock(&worker_shared);
+                                continue;
+                            }
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                        }
+                    };
+                    match message {
+                        ControlMessage::Task(task) => task(),
+                        ControlMessage::Seek(target) => {
+                            let (target, dropped) = wait_for_newer_seek(
+                                target,
+                                &rx,
+                                &mut deferred,
+                                Duration::from_millis(70),
+                            );
+                            let outcome = issue_seek(&worker_shared, target);
+                            crate::profile_line(&format!(
+                                "avplay seek target_ms={target} coalesced={dropped} call_ms={:.2} wait_ms={:.2} completed={} rc={} pause_ms={:.2} resume_ms={:.2}",
+                                outcome.call_ms,
+                                outcome.wait_ms,
+                                outcome.completed,
+                                outcome.rc,
+                                outcome.pause_ms,
+                                outcome.resume_ms
+                            ));
+                        }
+                        ControlMessage::Stop => return,
                     }
                     refresh_clock(&worker_shared);
                 }
@@ -392,6 +581,15 @@ impl Playback {
         }
     }
 
+    fn enqueue_seek(&self, milliseconds: c_int) {
+        let Ok(slot) = self.control_tx.lock() else {
+            return;
+        };
+        if let Some(tx) = slot.as_ref() {
+            let _ = tx.send(ControlMessage::Seek(milliseconds));
+        }
+    }
+
     fn control_handle(&self) -> Option<usize> {
         self.shared.handle().map(|handle| handle as usize)
     }
@@ -399,8 +597,10 @@ impl Playback {
 
 impl Drop for Playback {
     fn drop(&mut self) {
-        // Wake the worker at once instead of waiting for its 100 ms clock poll; queued controls
-        // still run in order before the stop message.
+        // Wake the worker at once instead of waiting for its 100 ms clock poll or an in-flight
+        // seek; queued controls still run in order before the stop message.
+        self.shared.closing.store(true, Ordering::Release);
+        self.shared.seek_cv.notify_all();
         let sender = self.control_tx.lock().ok().and_then(|mut slot| slot.take());
         if let Some(tx) = sender {
             let _ = tx.send(ControlMessage::Stop);
@@ -471,21 +671,12 @@ impl TizenPlayer for Playback {
     }
 
     fn seek_ms(&self, position_ms: i64) {
-        let Some(handle) = self.control_handle() else {
+        if self.shared.handle().is_none() {
             return;
-        };
+        }
         let milliseconds = position_ms.clamp(0, i64::from(c_int::MAX)) as c_int;
         self.shared.ended.store(false, Ordering::Release);
-        self.enqueue_control(move || {
-            let Ok(api) = api() else {
-                return;
-            };
-            let handle = handle as PlayerH;
-            // SAFETY: the player handle outlives this task; no seek callback is needed for the next tick.
-            unsafe {
-                (api.set_play_position)(handle, milliseconds, false, None, null_mut());
-            }
-        });
+        self.enqueue_seek(milliseconds);
     }
 
     fn set_rate(&self, rate: f64) {
@@ -859,5 +1050,32 @@ impl TizenPlayerBackend for AvBackend {
         }
         refresh_clock(&shared);
         Ok(Box::new(playback))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ControlMessage, wait_for_newer_seek};
+    use std::collections::VecDeque;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn consecutive_seeks_coalesce_to_the_latest_and_keep_controls_ordered() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(ControlMessage::Seek(200)).expect("seek b");
+        tx.send(ControlMessage::Task(Box::new(|| {})))
+            .expect("pause/play");
+        tx.send(ControlMessage::Seek(300)).expect("seek c");
+        let mut deferred = VecDeque::new();
+        assert_eq!(
+            wait_for_newer_seek(100, &rx, &mut deferred, Duration::from_millis(70)),
+            (200, 1)
+        );
+        assert!(matches!(
+            deferred.pop_front(),
+            Some(ControlMessage::Task(_))
+        ));
+        assert!(matches!(rx.try_recv(), Ok(ControlMessage::Seek(300))));
     }
 }

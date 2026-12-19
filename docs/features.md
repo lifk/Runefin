@@ -311,6 +311,9 @@ separate window. `scripts/check.sh` builds it; the player's contract is
   track and grows a white knob. Drag to scrub; the preview follows the pointer.
 - **Hold the seek target** after a flushing seek until the player's clock reaches it (or four
   seconds), so the bar no longer snaps back to the old second.
+- **Fast TV scrubbing**: rapid seeks coalesce to the latest target over a 70 ms window, serialize
+  on AVPlay's seek-completed callback, and pause/resume around a playing seek, so a scrub burst
+  no longer queues a full AVPlay seek per key or trips the seek-failed error.
 - Chapter list with server stills, names, start times and the current chapter marked; clicking
   a row seeks and keeps the list open.
 - Skip intro / credits / recap when the server publishes segments.
