@@ -398,9 +398,10 @@ Risks, in order:
 
 ## 7. Fork strategy (decided: we carry a fork)
 
-Rune moves ~100 commits a day and we need one API it does not have, so the patch rides on a fork
-rather than a vendored copy. The fork exists **only** to hold that patch; everything else must stay
-identical to upstream, or the rebase becomes a job nobody does.
+Rune moves ~100 commits a day and we need platform seams it does not have, so the patches ride on
+a fork rather than a vendored copy. The fork exists **only** to hold the DMA-BUF/window patches
+and the direct GLES backend the Tizen target needs; everything else must stay identical to
+upstream, or the rebase becomes a job nobody does.
 
 **Remotes and branches**
 
@@ -412,8 +413,9 @@ identical to upstream, or the rebase becomes a job nobody does.
 | `dev` | mirror | fast-forwarded from `upstream/dev` only; no local commits, ever |
 | `runefin/player` | our patch | rebased onto `dev`; the only branch with our commits |
 
-**Scope.** The fork carries the DMA-BUF import, its shader hooks and the window adapter plumbing.
-Keep the patch reviewable and upstream it when the seam stabilizes; drift is the real cost, not a
+**Scope.** The fork carries the DMA-BUF import, its shader hooks and window adapter plumbing,
+plus the direct first-party EGL/GLES backend required by Tizen (upstream has no GLES backend).
+Keep the patches reviewable and upstream what the seam allows; drift is the real cost, not a
 line count.
 
 **Sync discipline** (`scripts/upstream-sync.sh` in the app repo, run weekly and before any Rune
@@ -428,11 +430,14 @@ work):
 `Cargo.toml` makes every `cargo build` depend on the network and on our mood. The bump is its own
 commit, with the snapshot diffs, exactly like a normal Rune bump (`AGENTS.md` rule 7).
 
-**Current ceiling (2026-12-17).** Upstream retired `wgpu`/`wgpu-hal`/`naga` for direct
-Metal/DX12/Vulkan/WebGPU backends with no GLES backend, so the fork is pinned to upstream
-`c7fd356877` (the last GLES-capable commit, merged as `ec2f6e8d31`). Latest upstream cannot be
-merged for the Tizen target without a new direct-GLES backend; see
-`docs/research/40-rune-upgrade-and-divergence-2026-12-17.md` before running `upstream-sync.sh`.
+**Current state (2026-12-18).** Upstream retired `wgpu`/`wgpu-hal`/`naga` for direct
+Metal/DX12/Vulkan/WebGPU backends with no GLES backend. The fork therefore carries a direct
+first-party EGL/GLES backend on upstream `fe288ae75d` (`clean/2026-12-18`) and is pinned by
+Runefin at `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1` after the P0–P6 optimization commits; P7,
+the native playback profile and AVPlay scrub are app-side. Read
+`docs/research/40-rune-upgrade-and-divergence-2026-12-17.md`,
+`docs/design-tizen-native.md` §4.3/§11 and
+`docs/research/41-tizen-native-learnings-2026-12-19.md` before running `upstream-sync.sh`.
 
 **Exit.** When upstream lands the DMA-BUF import (issue #23) or PR #50 becomes a GPU path, delete
 `runefin/player`, repoint `Cargo.toml` at `anomalyco/rune`, and archive the fork. The fork is a
@@ -463,7 +468,15 @@ one quad. Two sessions matter:
   gamescope, which is also the only Linux compositor today with a working HDR path
   (`gamescope --hdr-enabled`).
 
-**Samsung TV, real HDR.** This is the part that is not ours to schedule. For the TV to show its
+**Native Tizen TV path (2026-12-18).** On Tizen 9 (S90C) the player is the TV's AVPlay, not the
+GStreamer/scRGB pipeline: AVPlay hardware-decodes and presents 4K HEVC/HDR while Rune draws the
+transparent OSD over its video plane. Its native profile direct-plays Dolby Vision files with an
+HDR10/SDR/HLG base layer, declares image subtitles `External`, supports up to 1 Gbps and VC-1/PCM,
+and its scrub work coalesces seeks on the 70 ms latest-wins window with pause/resume around the
+keyframe seek. See `docs/design-tizen-native.md` §4.4 and `docs/research/41-tizen-native-learnings-2026-12-19.md`;
+the Tizen 9 web `.wgt` remains the older-TV fallback.
+
+**Samsung TV, real HDR (desktop/SteamOS scRGB path).** This is the part that is not ours to schedule. For the TV to show its
 "HDR" badge, the app's swapchain must be tagged HDR10 and carry mastering-display + MaxCLL/MaxFALL
 metadata. On Linux that means the client speaks `wp_color_management_v1` (Wayland) or sets
 `VK_COLOR_SPACE_HDR10_ST2084_EXT` (X11). **wgpu does neither today**; the work is tracked in

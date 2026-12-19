@@ -69,6 +69,7 @@ sets them.
 | UI/UX | pass 3 done — ambient home backdrop path, item logos, next-up and cast, shortcut sheet, layered player OSD, mini player, readable-text shadows over artwork, pointer cursors, 10 %/16 % hover/press washes, wheel scrolling in the library; see `docs/research/04-ui-ux-finishing-pass.md` and `docs/research/05-moonfin-linux-desktop.md` |
 | Live server | verified 2026-11-05: Jellyfin **12.4.0**, 8 libraries, 14 resume rows, 12 next-up rows, 41 boxsets, 4 live channels; all three Rust live tests pass, including direct play → 2 Mbps HLS transcode and a collection create/add/remove/delete round trip |
 | M5a player patch | **slices 1-3 done** — `push_dmabuf`, BGRA/NV12/P010 two-plane import, safe fd duplication, PQ/HLG tone mapping |
+| Tizen native TV | done/verified on S90C — .NET shell + Rune embedded host on direct first-party GLES; P0–P7 frame budget, AVPlay direct play/scrub, native profile 409 DirectPlay / 5 Transcode; warm D-pad median 13.73 ms / p95 14.57 ms / max 26.78 ms; remaining cold/OSD/reattach spikes and bitmap subtitle extraction; see §8b and `docs/research/41-tizen-native-learnings-2026-12-19.md` |
 
 **M2 home.** `crates/runefin/src/home.rs` owns the server-side merge (one card per
 series, newest first, entries untouched for 60 days hidden, finished items dropped) and the
@@ -480,13 +481,16 @@ problem to decode rather than the network.
   the import (issue #23) or PR #50 becomes a GPU path, delete the branch and repoint `Cargo.toml`.
 - **Targets**: laptop = AMD Strix Halo (RDNA 3.5, 40 CU), Steam Machine = RDNA 3 — one Mesa
   `radeonsi` + VCN path, no NVIDIA branch in v1.
-- **HDR**: 4K 10-bit decode + tone-mapped SDR is the deliverable; HDR *output* waits on wgpu
-  ([#10545](https://github.com/gfx-rs/wgpu/issues/10545)) and `wp_color_management_v1`. Samsung TV
-  is the M5d case.
-- **Rune rev is pinned to a commit** of `runefin/player` (currently `ec2f6e8d31` on the fork,
-  merged onto upstream `c7fd356877`, the last wgpu/GLES-carrying upstream commit; latest upstream
-  removed wgpu/GLES — see `docs/research/40-rune-upgrade-and-divergence-2026-12-17.md`), never to a
-  branch.
+- **HDR**: 4K 10-bit decode + tone-mapped SDR is the fallback; HDR output via scRGB
+  (`Rgba16Float + ExtendedSrgbLinear`) is shipped for desktop Wayland (M5d), with PQ/BT.2020
+  static-metadata output still waiting on compositor/wgpu support. The native Tizen TV path uses
+  AVPlay for hardware HEVC/HDR decode and presentation; see `docs/design-tizen-native.md` §4.4.
+- **Rune rev is pinned to a commit** of the fork (currently `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1`
+  on `clean/2026-12-18`, based on upstream `fe288ae75d`, with the direct first-party GLES/EGL
+  backend and P0–P6 optimization commits; upstream retired the vendored wgpu/GLES stack — see
+  `docs/research/40-rune-upgrade-and-divergence-2026-12-17.md`), never to a branch. P7 visual
+  polish, the native playback profile and AVPlay seek coalescing are app-side changes on top of
+  that pin; see `docs/research/41-tizen-native-learnings-2026-12-19.md`.
 - **Seerr is an optional companion**, not a second media server (SD10). It uses an admin API key
   in the 0600 config; with no URL/key the app is unchanged. S0 ships the crate and the Settings
   probe; the Discover/Requests page is S1/S2.
@@ -647,3 +651,57 @@ warms that transcode from its card seed, pauses the hidden video at `canplay`, a
 opens the same PlaySessionId. Pressing Play after the warm-up reached the first frame in 0.8–2 s
 (warm-up 9.6 s at 11:30); a cold `#runefin://play/<id>` took 35 s at 17:39 and now shows
 “Preparing video…” while it waits.
+
+## 8b. Tizen native TV target (2026-12-18/19)
+
+The native Tizen target runs the shared Runefin screens/state in a Rust `cdylib`
+(`crates/runefin-tizen`) loaded by an ElmSharp .NET shell, using Rune's embedded Wayland
+`LayerHost` and the fork's direct first-party EGL/GLES backend. The target device is an S90C
+(`armv7l`, Mali-G51 GLES 3.2, Tizen 9). The Tizen 9 .wgt browser build remains the fallback
+for older TVs.
+
+```sh
+# armv7 S90C (aarch64 is the second TV architecture)
+packaging/tizen-native/build-shell.sh arm
+rn-tizen install packaging/tizen-native/out/org.runefin.app-arm.tpk \
+  --device <tv>:26201 --author <author.p12> --distributor <distributor.p12> --launch
+```
+
+What was verified and what to remember (full detail in
+`docs/design-tizen-native.md` §4–§12, `docs/plans/2026-12-18-gles-backend-optimization.md`
+and `docs/research/41-tizen-native-learnings-2026-12-19.md`):
+
+- **Backend/pin:** the fork pins `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1`; Tizen 9 has no
+  Mali Vulkan ICD, so the app needs the direct GLES backend (Naga GLSL ES, internal swapchain
+  FBO/blit, state/FBO/view caches, pooled resources, chunked lazy uploads, `glProgramBinary`
+  cache; compute/external-texture paths are intentional stubs because AVPlay is the video plane).
+- **Platform traps:** ARM is `armv7l`; EGL needs `eglGetDisplay(wl_display)` because
+  `EGL_EXT_platform_wayland` is absent; set GPU/profile environment variables from native Rust
+  (managed `Environment.SetEnvironmentVariable` does not reach native `getenv`); drive frames
+  with the `Ecore` timer delay from `runefin_tizen_frame`, not `EcoreAnimator`; fall back to
+  `Window.ScreenSize` when ElmSharp reports 1×1 geometry; keep Rune's `jpeg` feature on.
+- **UI/effects:** Tizen enables Reduce Transparency and substitutes solid surfaces, flat scrims
+  and flat text shadows (backdrop/text blur cost ~80–90 ms/~24 ms); P7 uses inset 2 pt focus
+  edges on rounded posters, matching rounded placeholders/progress pills and inset cast rings.
+  Fixed detail D-pad sequence: median 13.73 ms / p95 14.57 ms / max 26.78 ms (P7 13.33–14.55
+  ms median, 19.76–24.84 ms max), 1 pass, 21–39 draws, zero temporary resources, `compiles=0`.
+- **AVPlay playback:** the video plane sits below the alpha window through the transparent hole
+  (`DST_ROI`); controls run on one ordered worker with an atomic cached clock. Seeks serialize
+  on `player_seek_completed_cb`, coalesce a 70 ms burst latest-wins, and pause/resume around
+  the keyframe seek: a playing seek fell from ~745–933 ms to ~234 ms and rapid scrubbing no
+  longer trips `-26476511`. Hidden-OSD D-pad keys fall through to reveal/scrub immediately.
+- **Native playback profile:** DV files with HDR10/SDR/HLG base layers direct-play (plain
+  `DOVI` still transcodes), image subtitles are `External`, LAN cap 1 Gbps, plus VC-1/PCM,
+  MOV/M2TS/MPEG-TS and `mov_text`/VTT; home-server sample 409 DirectPlay / 5 Transcode across
+  414 films, with the OSD Why? line surfacing `TranscodeReasons`. Tizen still needs on-device
+  image-subtitle extraction.
+- **Verification/cleanup:** `scripts/check.sh` passes (api 55, seerr 25, runefin 524/27 ignored,
+  runefin-tizen 4, release build); Tizen/all-targets and wasm checks pass; snapshots update
+  intended core views and `--all` renders 156 scenes. No TV screenshot endpoint exists, so TV
+  visual checks use snapshots/Tizen renders and logs. The TV profile marker
+  `/home/owner/.cache/runefin-native-profile` enables host/GLES logs and a profile cache; remove
+  marker, logs and cache after profiling.
+- **Known gaps:** cold launch/first interaction (60–139 ms), first OSD reveal (~33 ms), surface
+  reattach (~152–207 ms), residual detail first-reveal p95 (16.8–19.6 ms in some runs), and
+  on-device bitmap subtitle extraction. Stale DXBC/Metal media shader archives are not used by
+  the AVPlay path.

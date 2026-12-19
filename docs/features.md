@@ -1,6 +1,6 @@
 # Runefin — implemented features
 
-Inventory of what the app does today, as of **2026-11-15** on `main`. This is the user-facing
+Inventory of what the app does today, as of **2026-12-19** on `main`. This is the user-facing
 list; the contract is [`design.md`](design.md), the evidence against other clients is
 [`research/06-parity-audit-2026-11.md`](research/06-parity-audit-2026-11.md), the forward-looking
 opportunity brief is [`research/07-feature-opportunities-2026-11.md`](research/07-feature-opportunities-2026-11.md),
@@ -208,6 +208,8 @@ separate window. `scripts/check.sh` builds it; the player's contract is
   system memory and plays SDR reliably.
 - **mpv fallback** if the in-app pipeline cannot produce a frame; the same start/progress/stop
   reporting runs.
+- **Tizen native TV** uses the shared screens and player API with AVPlay: the TV hardware-decodes
+  and presents 4K HEVC/HDR while Rune draws the transparent OSD over the video plane; see §16.
 - Direct play of the containers GStreamer supports (MKV/MP4/AVI, HEVC/H.264/AV1, 10-bit).
   Playback reporting is three calls with the right payloads: start, progress, stop (the stop
   payload carries the final position and no pause/seek fields).
@@ -313,7 +315,8 @@ separate window. `scripts/check.sh` builds it; the player's contract is
   seconds), so the bar no longer snaps back to the old second.
 - **Fast TV scrubbing**: rapid seeks coalesce to the latest target over a 70 ms window, serialize
   on AVPlay's seek-completed callback, and pause/resume around a playing seek, so a scrub burst
-  no longer queues a full AVPlay seek per key or trips the seek-failed error.
+  no longer queues a full AVPlay seek per key or trips the seek-failed error (on the S90C a
+  playing seek dropped from ~745–933 ms to ~234 ms).
 - Chapter list with server stills, names, start times and the current chapter marked; clicking
   a row seeks and keeps the list open.
 - Skip intro / credits / recap when the server publishes segments.
@@ -526,9 +529,33 @@ holds the address, the masked admin key and an optional user id; **Test** proves
 | **Desktop notifications** | Only live program reminders use `notify-send`. Next-episode, download and error notifications are not implemented. |
 | **Music, photos, books** | Music, photo, book and audiobook libraries are skipped in the sidebar rather than opened into a grid that cannot play them; the product is video. |
 | **SyncPlay** | Needs a WebSocket client; the design excludes that dependency. |
-| **Downloads/offline** | Planned (Q9): a Settings-chosen storage path, a download queue and offline playback. Not implemented yet. |
+| **Downloads/offline** | The Settings-chosen storage path, download queue/budget, resumable originals, capped progressive MP4s and off-server playback ship. Automatic keep-what-you-watch, next-3-episodes, offline browsing of Home/Library/Detail and report flushing are not built yet. |
 | **Seerr companion** | Optional. Without a URL/key the app is unchanged. Progress needs **Sync Enabled** on Seerr's Radarr/Sonarr entries; 4K requests, Seerr administration, issues and deletion are out of scope. |
 | **Multi-server aggregation** | Product is one server, one window. |
+
+---
+
+## 16. Tizen native TV target
+
+- **Native target (2026-12-18/19):** an ElmSharp .NET shell hosts the shared Runefin UI as a Rust
+  `cdylib` through Rune's embedded Wayland host and a direct first-party EGL/GLES backend. First
+  device is the armv7 S90C (Tizen 9, Mali-G51); aarch64 is the second build. The Tizen 9 `.wgt`
+  browser build remains the fallback for older TVs.
+- **Playback:** AVPlay owns the TV video plane below the transparent Rune OSD. The native device
+  profile direct-plays 4K HEVC/HDR and Dolby Vision files with HDR10/SDR/HLG base layers (plain
+  `DOVI` still transcodes), declares image subtitles `External`, allows up to 1 Gbps, adds
+  VC-1/PCM/MOV/M2TS/MPEG-TS and `mov_text`/VTT, and surfaces server `TranscodeReasons` in the
+  Why? line. Verified matrix: 409 DirectPlay / 5 Transcode across 414 sampled films.
+- **TV UI:** Tizen-focused screens use Reduce Transparency, solid panels/pills/nav/toast, flat
+  scrims/text shadows, inset 2 pt focus edges on rounded posters, matching rounded missing-art
+  placeholders/progress pills and inset cast rings, with a hidden-OSD D-pad fall-through for
+  immediate scrub. Warm detail D-pad frames measure median 13.73 ms / p95 14.57 ms / max 26.78 ms
+  on the final pin; P7 polish runs measure 13.33–14.55 ms median.
+- **Limits:** image-subtitle extraction for PGS/VobSub on Tizen still needs AVPlay/on-device
+  support; desktop-only mpv handoff/MPRIS/gamepad/media seams are not implemented on Tizen.
+  Remaining TV frame spikes (cold launch, first OSD reveal, surface reattach, residual detail
+  first-reveal p95) and the no-screenshot verification method are listed in
+  `docs/design-tizen-native.md` §11 and `docs/research/41-tizen-native-learnings-2026-12-19.md`.
 
 ---
 
@@ -564,10 +591,11 @@ transport keys are not mapped yet, so a remote's Play/Stop/FF/Rewind do nothing.
 ## Verification
 
 ```sh
-cargo test -p jellyfin-api        # 49 API tests, no network
-cargo test -p seerr-api           # 26 Seerr API tests, no network
-cargo test -p runefin             # 479 app tests (27 ignored), headless
-scripts/check.sh                  # fmt, clippy, all three suites, release build
+cargo test -p jellyfin-api        # 55 API tests, no network
+cargo test -p seerr-api           # 25 Seerr API tests, no network
+cargo test -p runefin             # 524 app tests (27 ignored), headless
+cargo test -p runefin-tizen       # 4 Tizen host/player state tests
+scripts/check.sh                  # guardrails, fmt, clippy, all suites, release build
 scripts/snapshots.sh              # the committed views, in place
 JELLYFIN_URL=... JELLYFIN_USER_ID=... JELLYFIN_TOKEN=... \
   cargo test -p jellyfin-api --test live -- --ignored --nocapture

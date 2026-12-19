@@ -1,11 +1,13 @@
 # Tizen native frame profile — 2026-12-17
 
-> **Follow-up (2026-12-18):** the direct EGL/GLES backend has since landed
-> (`docs/research/40-rune-upgrade-and-divergence-2026-12-17.md` Resolution and
-> `docs/design-tizen-native.md` §11). The measurements below were taken on the prior
-> instrumented embedded-host build before that migration; treat them as diagnostic evidence and
-> re-baseline with `docs/plans/2026-12-18-gles-backend-optimization.md` before tuning the new
-> backend.
+> **Follow-up (2026-12-19):** the direct EGL/GLES backend, P0–P7 optimization, native playback
+> profile and AVPlay scrub have since landed (`docs/research/40-rune-upgrade-and-divergence-2026-12-17.md`
+> Resolution, `docs/design-tizen-native.md` §11,
+> `docs/plans/2026-12-18-gles-backend-optimization.md` and
+> `docs/research/41-tizen-native-learnings-2026-12-19.md`; final Runefin pin
+> `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1`). The measurements below were taken on the prior
+> instrumented embedded-host build before that migration; treat them as diagnostic evidence, not
+> current numbers, and see the final results in the plan and design doc before tuning again.
 
 Follow-up to `docs/research/37-tizen-native-phase0-2026-12-13.md` and the Tizen sections of
 `docs/design-tizen-native.md` §4.5. The S90C is still the target (`armv7l`, 1920×1080, 60 Hz,

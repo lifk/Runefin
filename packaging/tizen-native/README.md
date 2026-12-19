@@ -1,10 +1,21 @@
-# Tizen native probe and Phase 1 shell
+# Tizen native app target and probe
 
-Status: **probe and Phase 1 shell build for arm; the Phase 1 shell initializes its GPU surface
-on the S90C (`surface=0`, `runefin_tizen_start=0`), renders the login and Home screens, and
-supports remote/keyboard input. Full frame-pacing checks and AVPlay are still pending.** The probe is the go/no-go from `docs/design-tizen-native.md`: it asks
-whether a wgpu surface can render into the Wayland surface behind an ElmSharp window. The
-`shell/` project is the Phase 1 .NET host for `crates/runefin-tizen`.
+Status: **The native target is implemented on the S90C**: direct first-party EGL/GLES backend
+(fork `clean/2026-12-18`, Runefin pin `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1`), P0–P7
+frame-budget and visual polish, AVPlay direct playback/scrub, and the native device profile
+(409 DirectPlay / 5 Transcode across 414 sampled films). The arm TPK builds, signs, installs and
+launches; warm detail D-pad frames measure median 13.73 ms / p95 14.57 ms / max 26.78 ms (P7
+runs 13.33–14.55 ms median, 19.76–24.84 ms max), a playing seek is ~234 ms, and steady AVPlay
+frames are ~2–4 ms. Remaining gaps: cold launch/first interaction (60–139 ms), first OSD reveal
+(~33 ms), surface reattach (~152–207 ms), residual detail first-reveal p95 (16.8–19.6 ms in
+some runs), and on-device image-subtitle extraction. See
+`docs/design-tizen-native.md` §11 and
+`docs/research/41-tizen-native-learnings-2026-12-19.md`.
+
+The original probe was the go/no-go from `docs/design-tizen-native.md`: whether a GPU surface
+can render into the Wayland surface behind an ElmSharp window. The `shell/` project became the
+Phase 1 .NET host for `crates/runefin-tizen`.
+
 
 The probe has three parts:
 
@@ -97,8 +108,8 @@ DUID.
 
 ## What the probe tells us
 
-- **Blue:** wgpu acquired the Evas window's `wl_surface`; Phase 0 passes. The Phase 1 shell can
-  then be installed and tried.
+- **Blue:** the GPU surface acquired the Evas window's `wl_surface`; Phase 0 passes. The native
+  shell can then be installed and tried.
 - **A label with a code:** the C probe could not find the Ecore Wayland ABI, or wgpu refused the
   surface; the label names the failure. The note lists the fallbacks (ELM `GLView`, a
   `wl_subsurface`, an alpha window with a transparent Evas canvas).
@@ -113,14 +124,18 @@ DUID.
   `project_def.prop`; `tizen build-native` still works.
 - `Ecore_Wl2.h` includes `<wayland-client.h>`, which the rootstrap does not ship; the C probe
   declares the four `ecore_wl2_*` symbols itself.
-- wgpu 30's GLES/Wayland path needs the `wl_display` as the instance's display handle, and the
-  wrapper must be `Send + Sync`. `get_current_texture` returns a `CurrentSurfaceTexture` enum;
-  present with `queue.present(frame)`.
+- The original wgpu probe needed the `wl_display` as the instance's display handle and a
+  `Send + Sync` wrapper. The current app uses the fork's direct EGL/GLES backend
+  (`crates/rune-gpu/src/gles`, loaded through `libEGL.so.1`/`libwayland-egl.so.1` and Naga
+  GLSL ES 300/310/320) because Tizen 9 has no Mali Vulkan ICD. The backend keeps an `ExecState`
+  cache/pooled FBOs/cached views, binds sampled-only mip sub-views directly, lazily
+  zero-initializes texture levels, chunks worker uploads, and caches `glProgramBinary` programs.
+  Compute and external-texture paths are intentional stubs; AVPlay supplies the video plane.
 - Tizen 9's Bifrost EGL has no `EGL_EXT_platform_wayland`; `eglGetDisplay(NULL)` exposes only
   pbuffer configs, while `eglGetDisplay(wl_display)` exposes the 16 window-capable configs.
-  Rune's embedded Linux path registers the `wl_display` and `wgpu-hal` uses it as the EGL
-  display. `runefin_tizen_start` sets `RUNE_GPU_BACKEND=gl` natively because .NET's managed
-  `Environment.SetEnvironmentVariable` does not reach native `getenv`.
+  The embedded host registers the raw `wl_display` and creates the EGL window surface.
+  `runefin_tizen_start` sets `RUNE_GPU_BACKEND=gl` and the Tizen defaults natively because
+  .NET's managed `Environment.SetEnvironmentVariable` does not reach native `getenv`.
 - The shell's error `Label` must set `SlideMode = LabelSlideMode.None` and a wrap type; the
   default slides long text and only shows a fragment at a time.
 - Do not drive frames with `EcoreAnimator`: a frame takes ~20 ms in GLES present, so the
@@ -141,10 +156,44 @@ DUID.
 - Backdrop blur and blurred text-shadow layers are very expensive on the S90C GLES stack
   (~80–90 ms for the detail Back pill's `backdrop_blur`, ~24 ms for readable-text blur during
   animations). The Tizen host enables Rune's Reduce Transparency mode, and the `tizen` theme
-  path uses stronger translucent fills and flat offset text shadows instead of blur layers.
-  Settings → Reduced motion is wired to Rune and can be used to test instant transitions.
+  path uses solid card/bg panels/pills/nav/toast without blur, flat scrims and flat offset text
+  shadows. Tizen cards also use inset 2 pt focus edges on the rounded poster (including wide and
+  Seerr discover cards), matching rounded placeholders/progress pills and inset cast rings.
+  Settings → Reduced motion defaults off only when the viewer has not chosen a setting.
+- AVPlay seek calls are asynchronous and reject another seek or pause/start until
+  `player_seek_completed_cb`. `crates/runefin-tizen/src/player.rs` serializes one seek at a
+  time on the ordered `avplay-controls` worker, coalesces a 70 ms burst latest-wins, and while
+  playing pauses before the keyframe seek and resumes after completion; this cut a playing seek
+  from ~745–933 ms to ~234 ms and avoids `-26476511` on rapid scrubbing. Position/duration
+  cache on that worker every 100 ms; stop wakes and joins it.
+- The native device profile advertises Dolby Vision files with an HDR10/SDR/HLG base layer for
+  direct play (plain `DOVI` stays transcoded), image subtitles as `External`, up to 1 Gbps,
+  VC-1/PCM, MOV/M2TS/MPEG-TS and `mov_text`/VTT. It returned 409 DirectPlay / 5 Transcode over
+  414 sampled films; the OSD Why? line surfaces server `TranscodeReasons`. Image subtitle
+  extraction on Tizen still needs AVPlay/on-device support.
 - ElmSharp reports a 1x1 `Window.Geometry` before the window manager realizes it; fall back
   to `Window.ScreenSize` for the initial surface and pass the computed `scale` on every
   `runefin_tizen_resize`. The embedded host does not receive Rune's native geometry hook, so
   the Tizen ABI must update the runtime scale and art scale itself or images are fetched at
   360 px for 1080p (pixelated backdrops).
+- Frame pacing uses the `Ecore` timer delay returned by `runefin_tizen_frame`, not
+  `EcoreAnimator`, and idle screens draw no frames. Keep the app's Tizen paint and feature
+  branches behind `cfg(feature = "tizen")`; desktop/web effects stay unchanged.
+
+## Profiling and verification
+
+- Build/sign/install: `packaging/tizen-native/build-shell.sh arm`, then `rn-tizen install
+  packaging/tizen-native/out/org.runefin.app-arm.tpk --device <tv>:26201 --author ... --distributor ...
+  --launch`. Check the launch log for no GL/EGL errors or panics.
+- To profile on the TV, create `/home/owner/.cache/runefin-native-profile`; the host and
+  backend write `/tmp/runefin-tizen-profile.log`, `/tmp/runefin-gles-profile.log` and the
+  removable `/home/owner/.cache/runefin-gles-profile-cache`. **Remove the marker, logs and
+  profile cache after profiling** so a normal launch does not keep profiling enabled.
+- No TV screen-capture endpoint was available. Visual verification uses the committed core
+  snapshots, `scripts/snapshots.sh --all` (156 scenes), Tizen-feature renders across cards,
+  shelves, search, playlist edit, detail, Seerr, shortcuts and modal panels, plus the launch/
+  error logs and backend/host profile lines.
+- App checks: `scripts/check.sh` (guardrails, fmt, clippy, jellyfin-api 55, seerr-api 25,
+  runefin 524 / 27 ignored, runefin-tizen 4, release build), `cargo check -p runefin --features
+  tizen --all-targets`, wasm check, and `cargo test -p rune-gpu --features gles-tizen --test
+  gles_backend` (6/6 on the fork).

@@ -1,9 +1,11 @@
 # Rune upgrade and fork divergence — 2026-12-17
 
-> **Update (2026-12-18):** resolved by merging upstream `fe288ae75d` as `3b2486b347` on
+> **Update (2026-12-19):** resolved by merging upstream `fe288ae75d` as `3b2486b347` on
 > `clean/2026-12-18` and adding a first-party direct EGL/GLES backend in `rune-gpu` (follow-up
-> `6007bf66d9`). Runefin is pinned at `075f98da38e3a242c0bb1a879a37984623437553` (after the 2026-12-18 P0-P6 optimization pass). The original
-> analysis below is kept as the decision record; see "Resolution" at the end.
+> `6007bf66d9`). Runefin is pinned at `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1` (after the
+> 2026-12-18 P0–P6 optimization pass; P7 visual polish, the native playback profile and AVPlay
+> scrub are app-side). The original analysis below is kept as the decision record; see
+> "Resolution" at the end and `docs/research/41-tizen-native-learnings-2026-12-19.md`.
 
 Follow-up to `docs/research/38-rune-upstream-community-review-2026-12-15.md` and the Tizen
 performance work in `docs/research/39-tizen-native-frame-profile-2026-12-17.md`.
@@ -211,7 +213,7 @@ Upstream `fe288ae75d` is merged into the fork as `3b2486b347` on `clean/2026-12-
 (1,064 commits after `c7fd356877`), with a new first-party EGL/GLES backend instead of the
 retired wgpu stack. Follow-up `6007bf66d9` makes `rune/test-support` forward
 `rune-runtime/test-helpers` for downstream tests. Runefin pins
-`075f98da38e3a242c0bb1a879a37984623437553` (latest optimization commit; `6007bf66d9` was the migration pin), drops the old `[patch.crates-io]` lines, and
+`5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1` (latest P0–P6 optimization commit; `6007bf66d9` was the migration pin), drops the old `[patch.crates-io]` lines, and
 enables the new upstream gates on its Rune dependency: `uber-shaders`, `layer-effects`,
 `partial-damage`, `retained-paint`, `desktop-shell`, `animated`, `svg-raster`, `text-edit`,
 `virtual-list`, plus `rune/gles` on the Tizen feature. Runefin's tests also need a
@@ -258,9 +260,12 @@ new upstream API).
   state/allocation/FBO caching, presentation, uploads, shader caches, renderer fast paths, CPU
   runtime and visual polish).
 
-- **Optimization pass (2026-12-18, P0-P6).** Follow-up fork commits through
-  `075f98da38e3a242c0bb1a879a37984623437553` add the backend profiling counters, state/FBO/
+- **Optimization pass (2026-12-18, P0–P6) and follow-up.** Fork commits through
+  `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1` add the backend profiling counters, state/FBO/
   alias caching, lazy texture zero-init, chunked worker uploads with yields, Naga module reuse
   and disk `glProgramBinary` caching, embedded frame phase timing, and the Tizen flat soft-scrim
-  / GLES ImageFast shader transform. Runefin pins the new rev; TV verification and remaining
-  CPU/GPU budget gaps are recorded in `docs/plans/2026-12-18-gles-backend-optimization.md`.
+  / GLES ImageFast shader transform. Runefin pins that rev. P7 visual detail polish, the native
+  playback profile (409 DirectPlay / 5 Transcode across 414 films) and AVPlay seek coalescing
+  then landed app-side; TV verification and remaining budget gaps are recorded in
+  `docs/plans/2026-12-18-gles-backend-optimization.md` and
+  `docs/research/41-tizen-native-learnings-2026-12-19.md`.

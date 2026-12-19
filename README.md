@@ -118,7 +118,11 @@ python3 scripts/web-serve.py --port 8000 target/web    # then open http://localh
 `scripts/web-serve.py` serves the wasm with its MIME type and compression (18 MB → 4.95 MB
 Brotli, or 6.7 MB gzip); a plain `http.server` sends it uncompressed. For Samsung Tizen 9 TVs,
 `packaging/tizen/build.sh` builds a `.wgt` from the same app with the non-JSPI transport; see
-`packaging/tizen/README.md`.
+`packaging/tizen/README.md`. On 2021+ Tizen TVs the native target adds an ElmSharp .NET shell, a
+Rust `cdylib` running Rune's embedded host on a direct GLES backend and AVPlay playback;
+`packaging/tizen-native/build-shell.sh arm` builds its armv7 TPK (S90C first; aarch64 for newer
+TVs). See [docs/design-tizen-native.md](docs/design-tizen-native.md) and
+[docs/research/41-tizen-native-learnings-2026-12-19.md](docs/research/41-tizen-native-learnings-2026-12-19.md).
 
 It needs a Rune checkout beside this repository (or `RUNE_DIR`) and the wasm-bindgen CLI at the
 version in `Cargo.lock` (0.2.130). The page starts the app through Rune's JSPI entry, so requests
@@ -222,8 +226,10 @@ SEERR_URL=https://jellyseerr.example SEERR_API_KEY=... \
 
 - [`docs/design.md`](docs/design.md) — the browse-app contract.
 - [`docs/design-player.md`](docs/design-player.md) — playback, DMA-BUF, HDR.
+- [`docs/design-tizen-native.md`](docs/design-tizen-native.md) — native Tizen TV target: embedded host, direct GLES, AVPlay and measurements.
 - [`docs/features.md`](docs/features.md) — what ships and what deliberately does not.
 - [`docs/engineering.md`](docs/engineering.md) — architecture, measurements and traps.
+- [`docs/research/41-tizen-native-learnings-2026-12-19.md`](docs/research/41-tizen-native-learnings-2026-12-19.md) — consolidated Tizen native lessons and open gaps.
 - [`docs/snapshots/`](docs/snapshots/README.md) — the visual contract, one PNG per scene.
 - [`docs/research/`](docs/research/) — the evidence behind the design decisions.
 

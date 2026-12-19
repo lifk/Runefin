@@ -1,16 +1,21 @@
 # Runefin on Tizen TV — native target design
 
-Status: **Direct first-party EGL/GLES backend landed on the upstream `fe288ae75d` merge and its
-P0-P6 optimization pass is complete (fork `clean/2026-12-18`, Runefin pin `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1`).** The S90C
-installs, launches, renders, accepts D-pad input and plays AVPlay behind the transparent OSD hole
-with no GL/EGL errors or panics; the warm fixed D-pad sequence measures median 13.73 ms / p95
-14.57 ms / max 26.78 ms on the final pin (an earlier run measured 11.65 / 15.35 / 18.44 ms)
-with one pass and zero alias copies/uploads, and steady AVPlay frames are
-~2-4 ms. Cold-start/first-paint spikes and first-time AVPlay OSD/resume surface costs remain for
-the next pass; P7 visual polish is deliberately not started. See
-`docs/plans/2026-12-18-gles-backend-optimization.md` for the measurements and remaining gaps. The
-target S90C reports `armv7l`, so the 32-bit `arm` probe and build come first. Nothing here changes
-the shipping web or desktop targets.
+Status: **Direct first-party EGL/GLES backend, P0–P7 and AVPlay scrub work are landed
+(fork `clean/2026-12-18`, Runefin pin `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1`).** The S90C
+installs, launches, renders, accepts D-pad input, direct-plays Dolby Vision base layers through
+AVPlay and shows the OSD behind the transparent video hole with no GL/EGL errors or panics. The
+warm fixed D-pad sequence measures median 13.73 ms / p95 14.57 ms / max 26.78 ms on the final pin
+(P7 polish runs: median 13.33–14.55 ms per key frame, max 19.76–24.84 ms) with one pass and zero
+temporary FBOs/textures/copies/uploads; steady AVPlay frames are ~2–4 ms and a playing seek is
+~234 ms after seek coalescing and pause/resume. The native profile direct-plays 409 of 414
+sampled films (the five remaining are explained below). P7 visual detail polish is landed; cold
+launch/first interaction (60–139 ms), first OSD reveal (~33 ms), surface reattach
+(~152–207 ms) and residual detail first-reveal paint frames (16.8–19.6 ms p95 in some runs)
+remain open for the next pass. See
+`docs/plans/2026-12-18-gles-backend-optimization.md` for measurements and
+`docs/research/41-tizen-native-learnings-2026-12-19.md` for the consolidated lessons. The target
+S90C reports `armv7l`, so the 32-bit `arm` probe and build come first. Nothing here changes the
+shipping web or desktop targets.
 
 Date: 2026-12-10
 Target: Samsung Tizen 9.0 TVs from 2021 on; first device `TQ77S93CATXXC` (S90C 77").
@@ -359,10 +364,21 @@ Measured on the S90C (1920x1080, 60 Hz surface, TV GLES, official arm TPK with f
   prepare ~0.1 ms, render ~1-4 ms, submit ~2-4 ms.
 - **AVPlay UI.** Steady playback poll frames run ~2-4 ms wall, Left/Right seek ~2.4 ms, and
   warm pause/resume/OSD frames <=~7.4 ms; AVPlay calls are queued off the UI thread and its
-  clock is cached. Playback start, suspend/resume and first-time OSD reveal can still have
-  one-off present/layout spikes (observed ~33 ms first OSD reveal in an earlier cold run and
-  ~152-207 ms surface reattach first frame); the initial cold launch/first interaction also still has 60-139 ms frames while
-  network/artwork warm. P7 visual polish has not started.
+  clock is cached. A playing seek dropped from ~745–933 ms to ~234 ms once seeks coalesce on the
+  70 ms latest-wins window and pause/resume around the keyframe seek (see §4.4 and §11). Playback
+  start, suspend/resume and first-time OSD reveal can still have one-off present/layout spikes
+  (observed ~33 ms first OSD reveal in an earlier cold run and ~152–207 ms surface reattach first
+  frame); the initial cold launch/first interaction also still has 60–139 ms frames while
+  network/artwork warm.
+- **P7 visual detail polish (2026-12-18).** TV cards draw a fully inset 2 pt focus edge on the
+  rounded poster itself (vertical cards, Home wide cards and Seerr discover cards), missing-art
+  placeholders match the 10 pt image radius, card progress is an inset rounded 3 pt track/pill,
+  playlist edit badges leave the Remove control clear, selected checks use `on_accent`, cast
+  rings are inset, and wide-card title/meta stay white on image chrome in both themes. Tizen
+  frosted panels, pills, the nav rail and toast use the solid card/bg surface without blur.
+  Repeated fixed D-pad runs measured median 13.33–14.55 ms per key frame (max 19.76–24.84 ms),
+  1 pass, 30–39 draws, zero temporary FBOs/textures/copies/uploads and `compiles=0`; the
+  residual first-reveal p95 frame is 16.8–19.6 ms in some runs, still under the 32 ms max gate.
 - **Artwork cache.** Native image workers now validate a cached file by header plus JPEG/PNG/GIF
   end marker and read the cached `<key>.ph` wash instead of decoding full artwork twice every
   launch; only a fetch decodes once into the wash. On the TV the four image workers went from
@@ -412,8 +428,10 @@ host. The armv7 TPK installs and launches on the S90C via `rn-tizen install`; on
 C surface probe returns 0, `runefin_tizen_start` returns 0, and the shell's animator keeps
 calling `frame()`. The S90C renders the login and Home screens, the on-screen keyboard
 supports D-pad row/lane navigation, and `runefin_tizen_frame` returns a next-check delay so
-idle screens sleep instead of redrawing; full frame-pacing/visual sign-off and AVPlay remain
-pending.
+idle screens sleep instead of redrawing. The armv7 TPK now also direct-plays Dolby Vision
+base layers and plays/seeks/OSD/suspend-resumes through AVPlay on the S90C; see §11 and
+`docs/research/41-tizen-native-learnings-2026-12-19.md` for the verified state and remaining
+spikes.
 
 Signing:
 
@@ -511,7 +529,7 @@ Runtime, provided by the TV:
 No async runtime, web view or second render stack is added. The app's existing crates and
 the Rune feature set are reused.
 
-## 11. Direct GLES migration verification (2026-12-18)
+## 11. Direct GLES migration and TV verification (2026-12-18/19)
 
 - **Fork/backend host checks.** `cargo check -p rune --all-targets --features gles` passes;
   `cargo test -p rune-gpu --features gles-tizen --test gles_backend` passes 6/6 (fragment-origin
@@ -595,9 +613,17 @@ the Rune feature set are reused.
 
 - `docs/research/36-tizen-9-packaging-2026-12-08.md` §7a–7c — the TV measurements, the
   .NET/EFL spike, the exact build/sign recipe and its traps.
+- `docs/research/37-tizen-native-phase0-2026-12-13.md` — the native probe/toolchain phase.
+- `docs/research/39-tizen-native-frame-profile-2026-12-17.md` — the pre-migration frame profile
+  and what led to the direct GLES work.
+- `docs/research/40-rune-upgrade-and-divergence-2026-12-17.md` — why the fork carries the direct
+  GLES backend and the upstream divergence record.
+- `docs/research/41-tizen-native-learnings-2026-12-19.md` — consolidated platform, performance,
+  playback-profile, AVPlay-scrub and verification lessons.
 - `docs/plans/2026-12-18-gles-backend-optimization.md` — the ordered optimization plan for the
   direct GLES backend (measurement harness, caching/presentation/shader/upload workstreams,
-  renderer fast paths and visual-quality gates).
+  renderer fast paths, P7 visual polish and the AVPlay scrub follow-up).
+- `packaging/tizen-native/README.md` — build, sign, install, profiling and gotchas.
 - `docs/design.md` — the app contract; `docs/engineering.md` §8 — the web build and its
   measured limits.
 - Rune `crates/rune/src/platform/embed.rs` — the host-owned-window frame host this design

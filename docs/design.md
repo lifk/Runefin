@@ -609,6 +609,11 @@ the image track itself is extracted with the system `ffmpeg`. Both additions are
 because rule 5 asks for a line, and neither pulls an async runtime, a web view or a second
 render stack.
 
+**Tizen native backend.** The embedded host uses the Rune fork's direct first-party GLES backend
+(`glow`, `khronos-egl`, `naga` inside Rune's `rune-gpu`, not new app dependencies) and loads the
+TV's EGL/Wayland and AVPlay libraries at runtime. The build/runtime list is in
+`docs/design-tizen-native.md` §10; no async runtime, web view or second render stack is added.
+
 **Accessibility.** Rune's `accessibility` feature (the `accesskit` crates) is on: on Linux it
 publishes the element tree to AT-SPI over D-Bus on its own thread, and only while the desktop's
 accessibility bus is running. Roles, names, values and states come from the elements the app
@@ -690,9 +695,11 @@ file is 0600. Jellyfin must allow the page's origin: the server answers
 engine is Chromium M120, which predates JSPI and the `exnref` exception handling wasm-bindgen's
 JSPI glue uses, so the Tizen package is built without the `jspi` feature and takes the blocking
 transport. `packaging/tizen/` and `docs/research/36-tizen-9-packaging-2026-12-08.md` are the
-package and its limits. A native Tizen target — a .NET shell, a Rune embedded host and AVPlay —
-is proposed separately in `docs/design-tizen-native.md`; it is not part of this contract until its
-Phase 0 (a wgpu surface on the TV's EFL `GLView`) passes.
+package and its limits. The native Tizen target — a .NET shell, a Rune embedded host on the
+direct GLES backend and AVPlay — is implemented and specified in
+`docs/design-tizen-native.md`; it shares the screens, state and API contract above, while its
+platform rules, measurements and remaining gaps live there (with the consolidated lessons in
+`docs/research/41-tizen-native-learnings-2026-12-19.md`).
 
 That page is the slow one, and its cost is request latency, not drawing: a `#runefin://` link
 boot defers Home's rails until the reader goes Home, and the optional side rows of a detail page

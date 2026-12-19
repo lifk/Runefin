@@ -23,8 +23,9 @@ current UI smooth and then spend the remaining budget on visual quality:
 These are targets, not current claims at the start of the pass. The final S90C measurements on
 the optimized backend are under **Completion status** below: the fixed warm D-pad sequence meets
 the p95 <= 16.7 ms and no-frame-over-32 ms targets, while cold-start/first-paint spikes and
-first-time AVPlay OSD/resume surface costs remain outside that sequence. P7 visual polish has
-deliberately not started.
+first-time AVPlay OSD/resume surface costs remain outside that sequence. P7 visual polish landed
+on 2026-12-18, and the AVPlay scrub follow-up landed on 2026-12-19; both are recorded below and
+in `docs/research/41-tizen-native-learnings-2026-12-19.md`.
 
 ## Step 0: measurement harness (do this before tuning)
 
@@ -284,14 +285,15 @@ before/after frame sample.
    and finally P7 visual polish against measured headroom.
 
 
-## Completion status — P0-P6 (2026-12-18)
+## Completion status — P0–P7 and AVPlay scrub (2026-12-18/19)
 
-P0-P6 are landed on fork `clean/2026-12-18` at `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1` (Runefin pins that rev). The S90C
+P0–P6 are landed on fork `clean/2026-12-18` at `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1` (Runefin pins that rev). The S90C
 measurements below were taken on `a71209d8c4d7de0026d0a9279f628a4bbb395cd5`; `5a4b1cec0dd6d9b3f3b02fe3553da4f3b0235ca1` adds
 the direct-write upload-test assertion fix and keeps direct partial mip views on
 sampled-only textures (render-attachment textures stay on aliases so backdrop blur is exact).
-The work kept the offscreen
-swapchain presentation and left visual polish (P7) untouched.
+P0–P6 kept the offscreen swapchain presentation and left visual polish (P7) untouched; P7 and
+the AVPlay scrub follow-up are app-side changes on top of that fork pin and keep all P0–P6
+draw/resource counts.
 
 - **P0 measurement harness — landed.** `rune-gpu/gles/profile.rs` adds env-gated
   `RUNE_GLES_PROFILE` counters with `RUNE_GLES_PROFILE_FILE` TV logging (context/driver and
@@ -433,3 +435,21 @@ Landed on the direct-GLES pin without changing the P0-P6 backend or adding any p
   frame at 16.8-19.6 ms in some runs (slightly over 16.7 ms, still under the 32 ms max gate)
   with the same draw/resource counts as P0-P6. No TV screenshot endpoint remains available;
   the device check used the launch/error log, fixed key sequence and backend profile logs.
+
+### AVPlay scrub follow-up (2026-12-19)
+
+The playback-UI work continued on the app side without moving the Rune pin:
+
+- **Coalesce and serialize seeks.** `set_play_position` rejects a second seek (and pause/start)
+  until `player_seek_completed_cb`. The `avplay-controls` worker now keeps only the newest seek
+  from a 70 ms burst window (latest-wins), runs one seek at a time, and keeps non-seek controls
+  in order behind the active seek. While playing, it pauses before the keyframe seek and resumes
+  after completion so the S90C does not block for the old long completion wait.
+- **S90C result.** On Ant-Man 4K HEVC DirectPlay, one playing seek dropped from ~745–933 ms
+  total (call ~180–196 ms + completion wait ~563–737 ms) to **~234 ms** (pause 9 ms + call
+  80 ms + completion wait 82 ms + resume 63 ms). Six rapid preview/commit pairs issued four
+  AVPlay seeks (two coalesced) with 60–123 ms completion waits, no `-26476511`/error log, and
+  playback kept advancing after the burst. Teardown is woken from the wait so it joins promptly.
+- **Checks.** `cargo test -p runefin-tizen` covers the coalescing/serialization state machine
+  (4 tests, including the new cases); `scripts/check.sh` passes with `runefin-tizen` 4, and
+  `docs/features.md` records the user-facing fast-scrub behavior.
