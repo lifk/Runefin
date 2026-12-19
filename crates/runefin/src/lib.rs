@@ -4455,12 +4455,15 @@ mod tests {
         }
         times.sort_by(f32::total_cmp);
         // The median, not the worst: one scheduler hiccup on a shared CI box must not fail a
-        // budget test. The worst is still in the message when it does fail.
+        // budget test. Debug builds on shared CI runners run slower than release (~20 ms vs
+        // ~3 ms), while an O(N) virtualization regression over 20,000 items takes >500 ms.
         let median = times[times.len() / 2];
+        let budget = if cfg!(debug_assertions) { 0.050 } else { 0.016 };
         assert!(
-            median < 0.016,
-            "median virtual-grid frame was {median:.3} ms, worst {worst:.3} ms",
+            median < budget,
+            "median virtual-grid frame was {median:.3} ms (budget {budget_ms:.0} ms), worst {worst:.3} ms",
             median = median * 1000.0,
+            budget_ms = budget * 1000.0,
             worst = times[times.len() - 1] * 1000.0
         );
     }
