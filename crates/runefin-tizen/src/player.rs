@@ -549,15 +549,17 @@ impl Playback {
                                 Duration::from_millis(70),
                             );
                             let outcome = issue_seek(&worker_shared, target);
-                            crate::profile_line(&format!(
-                                "avplay seek target_ms={target} coalesced={dropped} call_ms={:.2} wait_ms={:.2} completed={} rc={} pause_ms={:.2} resume_ms={:.2}",
-                                outcome.call_ms,
-                                outcome.wait_ms,
-                                outcome.completed,
-                                outcome.rc,
-                                outcome.pause_ms,
-                                outcome.resume_ms
-                            ));
+                            if crate::profile_enabled() {
+                                crate::profile_line(&format!(
+                                    "avplay seek target_ms={target} coalesced={dropped} call_ms={:.2} wait_ms={:.2} completed={} rc={} pause_ms={:.2} resume_ms={:.2}",
+                                    outcome.call_ms,
+                                    outcome.wait_ms,
+                                    outcome.completed,
+                                    outcome.rc,
+                                    outcome.pause_ms,
+                                    outcome.resume_ms
+                                ));
+                            }
                         }
                         ControlMessage::Stop => return,
                     }

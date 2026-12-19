@@ -38,12 +38,12 @@ pub(super) fn person_screen(s: &State, person: &PersonPage) -> El {
                 el().w(104.0)
                     .h(104.0)
                     .radius(52.0)
-                    .clip_rounded(52.0)
+                    .t_clip_rounded(52.0)
                     .fill(t.card)
                     .outline(1.0, 0.0, t.card_border)
                     .t_shadow(1.0, 2.0, t.shadow)
                     .t_shadow(6.0, 18.0, t.shadow_soft)
-                    .child(image),
+                    .child(image.radius(52.0)),
             )
             .child(
                 col()
@@ -167,7 +167,7 @@ fn body(s: &State, person: &PersonPage, t: &tok::Theme) -> El {
                         .color(t.text),
                 )
                 .child(
-                    el().w_full().scroll_x().scroll_edge_fade(28.0).child(
+                    el().w_full().scroll_x().t_scroll_edge_fade(28.0).child(
                         row()
                             .px(6.0)
                             .py(6.0)
@@ -271,7 +271,12 @@ fn seerr_rail(
                 .font(type_::section())
                 .color(t.text),
         )
-        .child(el().w_full().scroll_x().scroll_edge_fade(28.0).child(rail))
+        .child(
+            el().w_full()
+                .scroll_x()
+                .t_scroll_edge_fade(28.0)
+                .child(rail),
+        )
 }
 
 fn credit_card(s: &State, credit: &seerr_api::Credit, t: &tok::Theme) -> El {
@@ -314,9 +319,9 @@ fn credit_card(s: &State, credit: &seerr_api::Credit, t: &tok::Theme) -> El {
             el().w_full()
                 .h(theme::CARD_H)
                 .radius(10.0)
-                .clip_rounded(10.0)
+                .t_clip_rounded(10.0)
                 .fill(t.card)
-                .child(art),
+                .child(art.radius(10.0)),
         )
         .child(
             text(credit.title().to_string())

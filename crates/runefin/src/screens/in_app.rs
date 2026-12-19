@@ -177,6 +177,7 @@ fn resume_conflict_card(s: &State) -> Option<El> {
             .justify_center()
             .items_center()
             .fill(Color::BLACK.alpha(0.62))
+            .focus_group()
             .child(
                 col()
                     .w(crate::theme::dialog::CONFIRM)
@@ -245,6 +246,7 @@ fn still_watching_card(s: &State) -> Option<El> {
             .justify_center()
             .items_center()
             .fill(Color::BLACK.alpha(0.72))
+            .focus_group()
             .child(
                 col()
                     .w(crate::theme::dialog::SHEET)
@@ -908,24 +910,37 @@ fn next_up_backdrop(s: &State) -> Option<El> {
     let next = s.in_app_next.as_ref()?;
     let key = s.next_episode_image_key(next)?;
     let image = s.images.get(&key)?;
+    let mut still_el = el()
+        .w_full()
+        .h_full()
+        .pixels_fit(image.pixels(), SurfaceFit::Fill);
+    if !cfg!(feature = "tizen") {
+        still_el = still_el.opacity(0.32);
+    }
+    let stops = if cfg!(feature = "tizen") {
+        [
+            (0.0, Color::BLACK.alpha(0.74)),
+            (0.55, Color::BLACK.alpha(0.88)),
+            (1.0, Color::BLACK),
+        ]
+    } else {
+        [
+            (0.0, Color::BLACK.alpha(0.35)),
+            (0.55, Color::BLACK.alpha(0.72)),
+            (1.0, Color::BLACK),
+        ]
+    };
     Some(
         el().absolute(0.0, 0.0)
             .w_full()
             .h_full()
+            .child(still_el)
             .child(
-                el().w_full()
+                el().absolute(0.0, 0.0)
+                    .w_full()
                     .h_full()
-                    .pixels_fit(image.pixels(), SurfaceFit::Fill)
-                    .opacity(0.32),
-            )
-            .child(el().absolute(0.0, 0.0).w_full().h_full().t_scrim(
-                std::f32::consts::PI,
-                [
-                    (0.0, Color::BLACK.alpha(0.35)),
-                    (0.55, Color::BLACK.alpha(0.72)),
-                    (1.0, Color::BLACK),
-                ],
-            )),
+                    .t_scrim(std::f32::consts::PI, stops),
+            ),
     )
 }
 
@@ -953,7 +968,7 @@ fn next_up_banner(s: &State, t: &tok::Theme) -> Option<El> {
         el().w(300.0)
             .h(169.0)
             .radius(10.0)
-            .clip_rounded(10.0)
+            .t_clip_rounded(10.0)
             .pixels_fit(image.pixels(), SurfaceFit::Fill)
     } else {
         el().w(300.0)
@@ -1047,12 +1062,6 @@ fn next_up_banner(s: &State, t: &tok::Theme) -> Option<El> {
                             "in-app-next-credits",
                             t,
                             |s: &mut State| s.dismiss_in_app_next(),
-                        ))
-                        .child(control(
-                            "Dismiss",
-                            "in-app-next-dismiss",
-                            t,
-                            |s: &mut State| s.dismiss_in_app_next(),
                         )),
                 ),
         )
@@ -1122,7 +1131,11 @@ fn audio_panel(s: &State, t: &tok::Theme) -> El {
         .unwrap_or(-1);
     let mut panel = col()
         .key("in-app-audio-panel")
-        .transition(rune::Transition::offset(0.0, 8.0).combined(rune::Transition::opacity()))
+        .transition(if cfg!(feature = "tizen") {
+            rune::Transition::offset(0.0, 8.0)
+        } else {
+            rune::Transition::offset(0.0, 8.0).combined(rune::Transition::opacity())
+        })
         .w(360.0)
         .padding(16.0)
         .gap(6.0)
@@ -1258,7 +1271,7 @@ fn chapter_panel(s: &State, session: &crate::state::InAppSession, t: &tok::Theme
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
-        .scroll_edge_fade(16.0);
+        .t_scroll_edge_fade(16.0);
     for (at, chapter) in chapters.iter().enumerate() {
         let selected = at == current;
         list = list.child(
@@ -1295,11 +1308,12 @@ fn chapter_panel(s: &State, session: &crate::state::InAppSession, t: &tok::Theme
                         .w(46.0)
                         .h(26.0)
                         .radius(4.0)
-                        .clip_rounded(4.0)
+                        .t_clip_rounded(4.0)
                         .fill(t.bg)
                         .children(thumb.map(|image| {
                             el().w_full()
                                 .h_full()
+                                .radius(4.0)
                                 .pixels_fit(image.pixels(), SurfaceFit::Fill)
                         }))
                 }))
@@ -1362,7 +1376,11 @@ fn queue_control(
 fn queue_panel(s: &State, t: &tok::Theme) -> El {
     let mut panel = col()
         .key("in-app-queue-panel")
-        .transition(rune::Transition::offset(0.0, 8.0).combined(rune::Transition::opacity()))
+        .transition(if cfg!(feature = "tizen") {
+            rune::Transition::offset(0.0, 8.0)
+        } else {
+            rune::Transition::offset(0.0, 8.0).combined(rune::Transition::opacity())
+        })
         .w(360.0)
         .padding(14.0)
         .gap(4.0)
@@ -1672,7 +1690,7 @@ fn subtitle_tracks_panel(s: &State, t: &tok::Theme) -> El {
             .scroll(rune::ScrollSpec {
                 stick_bottom: false,
             })
-            .scroll_edge_fade(16.0)
+            .t_scroll_edge_fade(16.0)
             .child(tracks),
     );
     panel = panel
@@ -3053,14 +3071,19 @@ fn bottom_osd(
     let live = session.live;
     col()
         .key("in-app-controls")
-        .transition(
+        .transition(if cfg!(feature = "tizen") {
+            rune::Transition::offset(0.0, 8.0).springs(rune::SpringPair::new(
+                theme::motion::OSD,
+                theme::motion::OSD,
+            ))
+        } else {
             rune::Transition::offset(0.0, 8.0)
                 .combined(rune::Transition::opacity())
                 .springs(rune::SpringPair::new(
                     theme::motion::OSD,
                     theme::motion::OSD,
-                )),
-        )
+                ))
+        })
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
@@ -3228,6 +3251,7 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
         .w_full()
         .flex_wrap()
         .gap(3.0)
+        .directional_focus()
         .child(gear_heading("Tracks", t))
         .child(gear_row_menu(
             "Subtitles",
@@ -3312,7 +3336,11 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
 
     let menu = col()
         .key("in-app-gear-menu")
-        .transition(rune::Transition::offset(0.0, 8.0).combined(rune::Transition::opacity()))
+        .transition(if cfg!(feature = "tizen") {
+            rune::Transition::offset(0.0, 8.0)
+        } else {
+            rune::Transition::offset(0.0, 8.0).combined(rune::Transition::opacity())
+        })
         .w(if s.big_screen { 520.0 } else { 368.0 })
         .padding(10.0)
         .gap(6.0)

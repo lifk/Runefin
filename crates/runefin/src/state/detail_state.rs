@@ -27,6 +27,61 @@ impl State {
         self.detail_match_id = Some(match_id);
     }
 
+    /// Lightweight card press handler: avoids cloning full `Item` structs into every card's
+    /// closure during `view()`, resolving the seed item only when a card is actually pressed.
+    pub fn open_detail_from_card_id(&mut self, item_id: String, match_id: String) {
+        if let Some(item) = self.find_loaded_item(&item_id) {
+            self.open_detail_from_card(item, match_id);
+        } else {
+            self.open_detail(item_id);
+            self.detail_match_id = Some(match_id);
+        }
+    }
+
+    fn find_loaded_item(&self, id: &str) -> Option<Item> {
+        let find = |items: &[Item]| items.iter().find(|item| item.id == id).cloned();
+        if let Some(item) = find(&self.home_data.resume)
+            .or_else(|| find(&self.home_data.next_up))
+            .or_else(|| find(&self.home_data.upcoming))
+            .or_else(|| find(&self.home_data.on_now))
+            .or_else(|| find(&self.home_data.collections))
+            .or_else(|| find(&self.home_data.recently_played))
+            .or_else(|| {
+                self.home_data
+                    .latest
+                    .iter()
+                    .find_map(|rail| find(&rail.items))
+            })
+        {
+            return Some(item);
+        }
+        if let Some(library) = &self.library
+            && let Some(item) = find(&library.items)
+        {
+            return Some(item);
+        }
+        if let Some(detail) = &self.detail
+            && let Some(item) = find(&detail.similar)
+                .or_else(|| find(&detail.episodes))
+                .or_else(|| find(&detail.collection))
+                .or_else(|| find(&self.detail_extras))
+        {
+            return Some(item);
+        }
+        if let Some(item) = find(&self.search.results.movies)
+            .or_else(|| find(&self.search.results.shows))
+            .or_else(|| find(&self.search.results.episodes))
+        {
+            return Some(item);
+        }
+        if let Some(person) = &self.person
+            && let Some(item) = find(&person.items)
+        {
+            return Some(item);
+        }
+        None
+    }
+
     fn open_detail_inner(&mut self, id: String, seed: Option<Item>) {
         if matches!(self.route, Route::Detail { .. }) {
             // Opening a collection member from the collection page: remember the parent so
@@ -37,11 +92,14 @@ impl State {
             }
         } else {
             self.detail_return = self.route.clone();
+            self.detail_return_focus = self.focused_key.clone();
             self.detail_stack.clear();
         }
         self.forget_prefetch();
         self.capture_library_scroll();
         self.route = Route::Detail { id: id.clone() };
+        self.detail_below_fold_ready = !cfg!(feature = "tizen");
+        self.detail_opened_at = cfg!(feature = "tizen").then(Instant::now);
         self.remember_place();
         // A seed with someone else's id would draw the wrong title under the right route; an
         // unnamed one has nothing to draw, so both fall back to the skeleton.
@@ -57,9 +115,6 @@ impl State {
         self.detail_extras.clear();
         self.detail_extras_for = None;
         self.detail_extras_load.cancel();
-        self.detail_collections.clear();
-        self.detail_collections_for = None;
-        self.detail_collections_load.cancel();
         self.detail_collections.clear();
         self.detail_collections_for = None;
         self.detail_collections_load.cancel();

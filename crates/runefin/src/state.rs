@@ -26,20 +26,39 @@ use crate::net::{Failure, Msg, ReportKind, Session, Stage, Worker};
 use crate::search::SearchLoad;
 use crate::shortcuts::{Action as ShortcutAction, KeyBindings};
 
-/// The width posters are fetched at: a 180 pt card at 2×.
+/// The width posters are fetched at: a 180 pt card at 2× on desktop, and 200 pt (300 px at
+/// 1.5×) on Tizen 1080p where cards are 258 px physical — ~3.2× smaller RGBA uploads.
+#[cfg(all(feature = "tizen", not(feature = "desktop")))]
+const POSTER_WIDTH: u32 = 200;
+#[cfg(not(all(feature = "tizen", not(feature = "desktop"))))]
 const POSTER_WIDTH: u32 = 360;
 /// A detail page's poster is wider than a card's; the backdrop fills the window.
+#[cfg(all(feature = "tizen", not(feature = "desktop")))]
+const DETAIL_POSTER_WIDTH: u32 = 260;
+#[cfg(not(all(feature = "tizen", not(feature = "desktop"))))]
 const DETAIL_POSTER_WIDTH: u32 = 520;
+#[cfg(all(feature = "tizen", not(feature = "desktop")))]
+const BACKDROP_WIDTH: u32 = 854;
+#[cfg(not(all(feature = "tizen", not(feature = "desktop"))))]
 const BACKDROP_WIDTH: u32 = 1600;
 /// The home ambient is one image, so it stays small enough to decode quickly and evict.
+#[cfg(all(feature = "tizen", not(feature = "desktop")))]
+const HOME_BACKDROP_WIDTH: u32 = 640;
+#[cfg(not(all(feature = "tizen", not(feature = "desktop"))))]
 const HOME_BACKDROP_WIDTH: u32 = 1280;
 /// Decoded posters held at once; evicting one drops its handles and frees its pixels.
+#[cfg(all(feature = "tizen", not(feature = "desktop")))]
+const IMAGE_CACHE_LIMIT: usize = 96;
+#[cfg(not(all(feature = "tizen", not(feature = "desktop"))))]
 const IMAGE_CACHE_LIMIT: usize = 256;
 /// A decoded image cache in bytes, not handles: one 6400×3600 trickplay sprite is ~88 MB
 /// before mips, while a poster is a few hundred kilobytes. The count cap alone cannot bound
 /// the former. The mip chain is approximated at a third on top of the base pixels. A 4K Home
 /// has 60-150 images; at the capped 720 px poster (~3.9 MB decoded) 768 MB holds the whole
 /// screen, where the old 256 MB held only 28 of the old 1080 px poster (~8.9 MB).
+#[cfg(all(feature = "tizen", not(feature = "desktop")))]
+const IMAGE_CACHE_BYTES: usize = 128 * 1024 * 1024;
+#[cfg(not(all(feature = "tizen", not(feature = "desktop"))))]
 const IMAGE_CACHE_BYTES: usize = 768 * 1024 * 1024;
 
 fn decoded_image_bytes(image: &Image) -> usize {
@@ -477,6 +496,16 @@ pub struct State {
     image_order: VecDeque<String>,
     /// Keys whose full image is still held at zero opacity for the placeholder beat.
     image_fades: HashMap<String, Instant>,
+    /// Decoded image payloads queued on Tizen so texture uploads never stall Mali-G51 mid-scroll;
+    /// flushed in a single batch once input is briefly idle.
+    pub(super) pending_images: VecDeque<Msg>,
+    /// Timestamp of the most recent user key/remote input, used on Tizen to defer GPU texture
+    /// uploads until active D-pad scrolling pauses.
+    pub(super) last_input_at: Option<Instant>,
+    /// On Tizen, below-the-fold Detail sections (Seasons/Episodes, Cast, Extras, Similar) mount
+    /// one frame after the hero so opening an item renders above-the-fold immediately.
+    pub detail_below_fold_ready: bool,
+    pub(super) detail_opened_at: Option<Instant>,
     pub route: Route,
     /// Where a library page returns to: the hub when opened there, Home otherwise.
     library_return: Route,
@@ -515,6 +544,8 @@ pub struct State {
     detail_similar_for: Option<String>,
     pub detail_episodes: Latest<EpisodesPage>,
     pub detail_return: Route,
+    pub detail_return_focus: Option<String>,
+    pub overlay_return_focus: Option<String>,
     /// Earlier detail pages when one detail opens another (a collection member), newest last.
     detail_stack: Vec<(DetailState, Route)>,
     pub detail_notice: Option<String>,
@@ -1023,6 +1054,10 @@ impl State {
             image_notice: None,
             image_order: VecDeque::new(),
             image_fades: HashMap::new(),
+            pending_images: VecDeque::new(),
+            last_input_at: None,
+            detail_below_fold_ready: true,
+            detail_opened_at: None,
             route: Route::Home,
             shelf: None,
             library: None,
@@ -1048,6 +1083,8 @@ impl State {
             detail_similar_for: None,
             detail_episodes: Latest::default(),
             detail_return: Route::Home,
+            detail_return_focus: None,
+            overlay_return_focus: None,
             detail_stack: Vec::new(),
             detail_notice: None,
             detail_imdb: None,
@@ -2352,7 +2389,7 @@ impl State {
                         }
                         if first {
                             self.image_order.push_back(key.clone());
-                            if self.placeholders.contains_key(&key) {
+                            if !cfg!(feature = "tizen") && self.placeholders.contains_key(&key) {
                                 self.image_fades.insert(key, Instant::now());
                             }
                         }
@@ -2414,6 +2451,7 @@ impl State {
                 self.placeholders.clear();
                 self.image_order.clear();
                 self.image_fades.clear();
+                self.pending_images.clear();
                 self.requested_images.clear();
                 self.image_notice = Some(match result {
                     Ok(count) => format!("Removed {count} cached poster(s)."),
@@ -3101,6 +3139,13 @@ impl State {
         }
         if self.focus_route.as_ref() != Some(&self.route) {
             self.focus_route = Some(self.route.clone());
+            if let Some(saved) = self.detail_return_focus.take()
+                && !matches!(self.route, Route::Detail { .. })
+                && crate::tv_focus::contains(self, &saved)
+            {
+                self.focus_first = false;
+                return Some(saved);
+            }
             self.focus_first = true;
         }
         let ready = matches!(self.step, Step::Ready { .. });
@@ -3136,7 +3181,8 @@ impl State {
             if self.in_app.is_some() && self.osd_visible {
                 // The OSD is the screen now; any pending route focus belongs behind it.
                 self.focus_first = false;
-                return Some("in-app-seek".into());
+                let live = self.in_app.as_ref().is_some_and(|session| session.live);
+                return Some(if live { "in-app-pause" } else { "in-app-seek" }.into());
             }
         }
         if !self.focus_first {
@@ -3179,24 +3225,53 @@ impl State {
                                 item.series_id.as_deref().unwrap_or(&item.id)
                             )
                         })
-                }),
-            Route::Library { .. } => self.library.as_ref().and_then(|library| {
-                library.items.first().map(|item| {
-                    // The list and the grid name the same item differently.
-                    if library.view == ViewMode::Grid {
-                        format!("library-{}", item.id)
-                    } else {
-                        format!("library-item-{}", item.id)
-                    }
                 })
+                .or_else(|| {
+                    self.home_data
+                        .latest
+                        .iter()
+                        .enumerate()
+                        .find_map(|(i, rail)| {
+                            rail.items
+                                .iter()
+                                .find(|item| !self.is_home_hidden(&item.id))
+                                .map(|item| {
+                                    format!(
+                                        "rail-recent-{i}-{}",
+                                        item.series_id.as_deref().unwrap_or(&item.id)
+                                    )
+                                })
+                        })
+                })
+                .or_else(|| Some("nav-home".into())),
+            Route::Library { .. } => self.library.as_ref().map(|library| {
+                library.items.first().map_or_else(
+                    || "library-back".into(),
+                    |item| {
+                        // The list and the grid name the same item differently.
+                        if library.view == ViewMode::Grid {
+                            format!("library-{}", item.id)
+                        } else {
+                            format!("library-item-{}", item.id)
+                        }
+                    },
+                )
             }),
             Route::Detail { .. } => self
                 .detail
                 .as_ref()
-                .filter(|detail| !detail.loading && !detail.item.id.is_empty())
+                .filter(|detail| {
+                    !detail.loading && (!detail.item.id.is_empty() || detail.error.is_some())
+                })
                 .map(|detail| {
-                    if detail.item.kind == "BoxSet" {
-                        "detail-play-all".into()
+                    if detail.error.is_some() {
+                        "detail-retry".into()
+                    } else if detail.item.kind == "BoxSet" {
+                        if detail.collection.is_empty() {
+                            "detail-back".into()
+                        } else {
+                            "detail-play-all".into()
+                        }
                     } else {
                         "detail-play".into()
                     }
@@ -3206,13 +3281,19 @@ impl State {
             }
             Route::Search { .. } => Some("search-input".into()),
             Route::Remote => Some("remote-refresh".into()),
-            Route::Downloads => self.downloads.entries.first().map(|entry| {
-                if entry.state.is_watchable() {
-                    format!("download-play-{}", entry.item.id)
-                } else {
-                    format!("download-keep-{}", entry.item.id)
-                }
-            }),
+            Route::Downloads => Some(
+                self.downloads
+                    .entries
+                    .first()
+                    .map(|entry| {
+                        if entry.state.is_watchable() {
+                            format!("download-play-{}", entry.item.id)
+                        } else {
+                            format!("download-keep-{}", entry.item.id)
+                        }
+                    })
+                    .unwrap_or_else(|| "nav-libraries".into()),
+            ),
             Route::Settings => Some("setting-ui-mode-value".into()),
             Route::Seerr => Some("seerr-tab-discover".into()),
             Route::SeerrDetail { .. } => self
@@ -3220,22 +3301,30 @@ impl State {
                 .detail
                 .as_ref()
                 .map(|_| "seerr-detail-back".into()),
-            Route::LiveTv => self.live.channels.first().map(|channel| {
-                if self.live.guide_open {
-                    // The first focus is the first programme the guide actually draws; an
-                    // empty channel is skipped rather than focused as a row.
-                    self.live
-                        .channels
-                        .iter()
-                        .find_map(|channel| {
-                            crate::screens::live_guide_program_keys(self, channel)
-                                .into_iter()
-                                .next()
-                        })
-                        .unwrap_or_else(|| "live-guide-toggle".to_string())
-                } else {
-                    format!("live-channel-{}", channel.id)
-                }
+            Route::LiveTv => Some(if self.live.error.is_some() {
+                "live-retry".into()
+            } else {
+                self.live
+                    .channels
+                    .first()
+                    .map(|channel| {
+                        if self.live.guide_open {
+                            // The first focus is the first programme the guide actually draws; an
+                            // empty channel is skipped rather than focused as a row.
+                            self.live
+                                .channels
+                                .iter()
+                                .find_map(|channel| {
+                                    crate::screens::live_guide_program_keys(self, channel)
+                                        .into_iter()
+                                        .next()
+                                })
+                                .unwrap_or_else(|| "live-guide-toggle".to_string())
+                        } else {
+                            format!("live-channel-{}", channel.id)
+                        }
+                    })
+                    .unwrap_or_else(|| "live-refresh".into())
             }),
             Route::Libraries => self
                 .recent_libraries
@@ -3358,9 +3447,15 @@ impl State {
         if shortcuts != self.focus_layers.shortcuts {
             self.focus_layers.shortcuts = shortcuts;
             if shortcuts {
+                self.overlay_return_focus = self.focused_key.clone();
                 return Some("shortcut-close".into());
             }
-            return Some("nav-controls".into());
+            if let Some(saved) = self.overlay_return_focus.take()
+                && crate::tv_focus::contains(self, &saved)
+            {
+                return Some(saved);
+            }
+            self.focus_first = true;
         }
         // Every overlay a controller can open takes focus once, so arrows do not start from a
         // node that the overlay covered.
@@ -3368,9 +3463,14 @@ impl State {
         if shelf != self.focus_layers.shelf {
             self.focus_layers.shelf = shelf;
             if shelf {
+                self.overlay_return_focus = self.focused_key.clone();
                 return Some("shelf-back".into());
             }
-            self.focus_first = true;
+            if let Some(saved) = self.overlay_return_focus.take()
+                && crate::tv_focus::contains(self, &saved)
+            {
+                return Some(saved);
+            }
         }
         let filters = self
             .library
@@ -3379,7 +3479,13 @@ impl State {
         if filters != self.focus_layers.filters {
             self.focus_layers.filters = filters;
             if filters {
+                self.overlay_return_focus = self.focused_key.clone();
                 return Some("filters-unwatched".into());
+            }
+            if let Some(saved) = self.overlay_return_focus.take()
+                && crate::tv_focus::contains(self, &saved)
+            {
+                return Some(saved);
             }
             self.focus_first = true;
         }
@@ -3390,7 +3496,13 @@ impl State {
         if genres != self.focus_layers.genres {
             self.focus_layers.genres = genres;
             if genres {
+                self.overlay_return_focus = self.focused_key.clone();
                 return Some("genre-all".into());
+            }
+            if let Some(saved) = self.overlay_return_focus.take()
+                && crate::tv_focus::contains(self, &saved)
+            {
+                return Some(saved);
             }
             self.focus_first = true;
         }
@@ -3440,7 +3552,7 @@ impl State {
             if still_watching {
                 return Some("still-watching-continue".into());
             }
-            self.focus_first = true;
+            return self.in_app_focus("in-app-seek");
         }
         let resume_conflict = self.resume_conflict.is_some();
         if resume_conflict != self.focus_layers.resume_conflict {
@@ -3587,6 +3699,9 @@ impl State {
             return;
         }
         let mut total: usize = self.images.values().map(decoded_image_bytes).sum();
+        if self.images.len() <= IMAGE_CACHE_LIMIT && total <= IMAGE_CACHE_BYTES {
+            return;
+        }
         let order: Vec<String> = self.image_order.iter().cloned().collect();
         for old in order {
             if self.images.len() <= IMAGE_CACHE_LIMIT && total <= IMAGE_CACHE_BYTES {
@@ -4327,7 +4442,8 @@ impl State {
             library.items.len() as u32
         };
         library.loading = true;
-        let query = library.query();
+        let mut query = library.query();
+        query.start_index = start;
         if library.collection_type.as_deref() == Some("playlists") {
             let playlist_id = library.id.clone();
             self.library_page
@@ -4381,13 +4497,15 @@ impl State {
     /// Three exact counts for the header and the attention panel, in one background job. Each
     /// query keeps the page's filters and adds one server filter, so the numbers match what a
     /// click on that filter will show.
-    fn load_library_counts(&mut self, base: jellyfin_api::ItemQuery) {
+    fn load_library_counts(&mut self, mut base: jellyfin_api::ItemQuery) {
         let Some(client) = self.client() else {
             return;
         };
+        base.extra_fields = None;
+        base.sort_by = None;
         let with_filter = |apply: fn(&mut jellyfin_api::ItemQuery)| {
             let mut query = base.clone();
-            query.limit = 1;
+            query.limit = 0;
             query.start_index = 0;
             apply(&mut query);
             query
@@ -4395,16 +4513,44 @@ impl State {
         let unwatched = with_filter(|query| query.unwatched_only = true);
         let missing = with_filter(|query| query.missing_only = true);
         let unaired = with_filter(|query| query.unaired_only = true);
-        self.library_counts.request((), move |_| LibraryCounts {
-            unwatched: client
-                .items(&unwatched)
-                .map_or(0, |page| page.total_record_count.max(0)),
-            missing: client
-                .items(&missing)
-                .map_or(0, |page| page.total_record_count.max(0)),
-            unaired: client
-                .items(&unaired)
-                .map_or(0, |page| page.total_record_count.max(0)),
+        self.library_counts.request((), move |_| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                std::thread::scope(|scope| {
+                    let u = scope.spawn(|| {
+                        client
+                            .items(&unwatched)
+                            .map_or(0, |page| page.total_record_count.max(0))
+                    });
+                    let m = scope.spawn(|| {
+                        client
+                            .items(&missing)
+                            .map_or(0, |page| page.total_record_count.max(0))
+                    });
+                    let n = scope.spawn(|| {
+                        client
+                            .items(&unaired)
+                            .map_or(0, |page| page.total_record_count.max(0))
+                    });
+                    LibraryCounts {
+                        unwatched: u.join().unwrap_or(0),
+                        missing: m.join().unwrap_or(0),
+                        unaired: n.join().unwrap_or(0),
+                    }
+                })
+            }
+            #[cfg(target_arch = "wasm32")]
+            LibraryCounts {
+                unwatched: client
+                    .items(&unwatched)
+                    .map_or(0, |page| page.total_record_count.max(0)),
+                missing: client
+                    .items(&missing)
+                    .map_or(0, |page| page.total_record_count.max(0)),
+                unaired: client
+                    .items(&unaired)
+                    .map_or(0, |page| page.total_record_count.max(0)),
+            }
         });
     }
 
@@ -4439,12 +4585,37 @@ impl State {
     }
 
     /// Zero while the placeholder beat holds, then one; the full image opacity springs between.
+    /// On Tizen every poster draws at full opacity so reveals never allocate an offscreen FBO pass.
     pub fn image_alpha(&self, key: &str) -> f32 {
-        if self.image_fades.contains_key(key) {
-            0.0
-        } else {
+        if cfg!(feature = "tizen") || !self.image_fades.contains_key(key) {
             1.0
+        } else {
+            0.0
         }
+    }
+
+    /// Record a user input timestamp so Tizen can defer Mali-G51 texture uploads until scrolling
+    /// pauses.
+    pub fn note_input(&mut self) {
+        self.last_input_at = Some(Instant::now());
+    }
+
+    /// True while Tizen is waiting one frame to mount below-the-fold Detail sections.
+    pub fn detail_below_fold_pending(&self) -> bool {
+        !self.detail_below_fold_ready && matches!(self.route, Route::Detail { .. })
+    }
+
+    /// How long to wait before flushing `pending_images` on Tizen: `None` if nothing is queued,
+    /// `Some(ZERO)` when ready to flush now, or the remaining idle cooldown.
+    pub fn pending_image_delay(&self) -> Option<Duration> {
+        if self.pending_images.is_empty() {
+            return None;
+        }
+        const IDLE_COOLDOWN: Duration = Duration::from_millis(280);
+        let Some(last) = self.last_input_at else {
+            return Some(Duration::ZERO);
+        };
+        Some(IDLE_COOLDOWN.saturating_sub(last.elapsed()))
     }
 
     pub fn toggle_shortcuts(&mut self) {
@@ -4829,6 +5000,10 @@ mod tests {
             image_notice: None,
             image_order: VecDeque::new(),
             image_fades: HashMap::new(),
+            pending_images: VecDeque::new(),
+            last_input_at: None,
+            detail_below_fold_ready: true,
+            detail_opened_at: None,
             route: Route::Home,
             shelf: None,
             library: None,
@@ -4854,6 +5029,8 @@ mod tests {
             detail_similar_for: None,
             detail_episodes: Latest::default(),
             detail_return: Route::Home,
+            detail_return_focus: None,
+            overlay_return_focus: None,
             detail_stack: Vec::new(),
             detail_notice: None,
             detail_imdb: None,

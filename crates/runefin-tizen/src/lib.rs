@@ -54,18 +54,18 @@ static FRAME_WAKE: AtomicBool = AtomicBool::new(false);
 const IDLE_POLL_MS: c_int = 50;
 
 fn frame_delay(host: &Host, now: Instant) -> c_int {
-    if FRAME_WAKE.load(Ordering::Acquire) {
-        return 0;
-    }
+    let wake = FRAME_WAKE.load(Ordering::Acquire);
     // EGL swap on the TV returns before the compositor has released the previous buffer, so a
-    // zero-delay animation loop blocks inside the next frame's present blit. Pace animations
-    // at 60 Hz with the shell timer instead and let input wakes preempt it immediately.
-    if !host.animating && host.wake_deadline.is_none() {
+    // zero-delay animation or worker-wake loop blocks inside the next frame's present/swap for
+    // 100+ ms. Always respect `frame_deadline` between presented frames.
+    if !wake && !host.dirty && !host.animating && host.wake_deadline.is_none() {
         return IDLE_POLL_MS;
     }
-    let scheduled = host.wake_deadline.unwrap_or(now);
-    // Keep host-scheduled consecutive frames one display interval apart so the TV's deferred
-    // EGL buffer wait stays between frames rather than inside the next frame's present blit.
+    let scheduled = if wake || host.dirty {
+        now
+    } else {
+        host.wake_deadline.unwrap_or(now)
+    };
     let deadline = host.frame_deadline.map_or(scheduled, |p| scheduled.max(p));
     if deadline <= now {
         return 0;
@@ -284,14 +284,9 @@ pub unsafe extern "C" fn runefin_tizen_start(
             // The S90C's GLES path spends ~90 ms on one backdrop blur on the movie detail
             // screen. Rune's Reduce Transparency switch removes backdrop blur passes at paint
             // time; the theme supplies opaque-enough fills for those panels on Tizen.
+            // Smooth 1-pass TV motion (scroll glides, gliding focus ring, offset transitions)
+            // stays on by default unless the user explicitly enables Reduce Motion in Settings.
             host.runtime_mut().set_system_reduced_transparency(true);
-            // S90C profiling showed focus/reveal springs spend ~12-15 ms in paint plus damage
-            // planning and GPU fill per animation frame. Land transitions immediately on Tizen
-            // unless the viewer explicitly chose a Reduced motion setting.
-            let state = &mut host.runtime_mut().state;
-            if state.config.reduce_motion.is_none() {
-                state.reduce_motion = true;
-            }
             HOST.with(|cell| {
                 *cell.borrow_mut() = Some(Host {
                     host,
@@ -340,6 +335,14 @@ pub extern "C" fn runefin_tizen_frame() -> c_int {
             host.player_deadline = None;
         }
         if run {
+            if let Some(deadline) = host.frame_deadline
+                && now < deadline
+            {
+                if wake {
+                    FRAME_WAKE.store(true, Ordering::Release);
+                }
+                return frame_delay(host, now);
+            }
             host.dirty = false;
             let started = Instant::now();
             let frame = host.host.frame();
@@ -351,7 +354,9 @@ pub extern "C" fn runefin_tizen_frame() -> c_int {
             };
             host.animating = frame.animating;
             let after = Instant::now();
-            host.frame_deadline = Some(after + Duration::from_micros(16_667));
+            if frame.drew {
+                host.frame_deadline = Some(after + Duration::from_micros(16_667));
+            }
             host.wake_deadline = frame.wake_after_secs.map(|seconds| {
                 if seconds.is_finite() && seconds > 0.0 {
                     after + Duration::from_secs_f64(seconds)

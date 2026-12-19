@@ -83,6 +83,8 @@ pub(super) fn home_rails_sheet(s: &State) -> El {
     }
     let panel = col()
         .key("home-rails-sheet")
+        .role("dialog")
+        .focus_group()
         .w(760.0)
         .max_h(600.0)
         .padding(18.0)
@@ -178,7 +180,7 @@ pub(super) fn home_rails_sheet(s: &State) -> El {
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
-                .scroll_edge_fade(16.0)
+                .t_scroll_edge_fade(16.0)
                 .child(list),
         )
         .child(
@@ -224,12 +226,14 @@ pub(super) fn home_rails_sheet(s: &State) -> El {
                         .on_press(|s: &mut State| s.close_home_rails()),
                 ),
         );
-    let panel = panel.transition(
+    let panel = panel.transition(if cfg!(feature = "tizen") {
+        rune::Transition::offset(0.0, 8.0).springs(theme::motion::SHEET_PAIR)
+    } else {
         rune::Transition::opacity()
             .combined(rune::Transition::scale(0.97))
             .combined(rune::Transition::offset(0.0, 8.0))
-            .springs(theme::motion::SHEET_PAIR),
-    );
+            .springs(theme::motion::SHEET_PAIR)
+    });
     el().key("home-rails-layer")
         .absolute(0.0, 0.0)
         .w_full()

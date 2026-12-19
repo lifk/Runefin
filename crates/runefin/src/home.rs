@@ -90,7 +90,8 @@ pub fn load_rails(client: &Client, pins: &[String]) -> Result<HomeRails, String>
             .filter_map(|id| video.iter().copied().find(|library| &library.id == id))
             .take(4)
             .collect();
-        std::thread::scope(|scope| {
+        #[cfg(not(target_arch = "wasm32"))]
+        let out = std::thread::scope(|scope| {
             let latest_jobs: Vec<_> = selected
                 .iter()
                 .map(|library| {
@@ -114,7 +115,23 @@ pub fn load_rails(client: &Client, pins: &[String]) -> Result<HomeRails, String>
                 .into_iter()
                 .filter_map(|job| job.join().expect("latest worker"))
                 .collect::<Vec<LatestRail>>()
-        })
+        });
+        #[cfg(target_arch = "wasm32")]
+        let out = selected
+            .iter()
+            .filter_map(|library| {
+                client
+                    .latest(Some(&library.id), 12)
+                    .ok()
+                    .filter(|items| !items.is_empty())
+                    .map(|items| LatestRail {
+                        library: library.name.clone(),
+                        library_id: library.id.clone(),
+                        items,
+                    })
+            })
+            .collect::<Vec<LatestRail>>();
+        out
     };
     crate::bench::lap("rails", t);
     Ok(HomeRails { libraries, latest })

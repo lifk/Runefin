@@ -50,12 +50,18 @@ internal sealed class ShellApp : CoreUIApplication
     private IntPtr display;
     private IntPtr surface;
     private IntPtr animator;
+    private readonly Func<bool> onAnimatorTick;
     private readonly HashSet<string> heldKeys = new(StringComparer.Ordinal);
     private bool running;
     private bool paused;
     private int width = 1920;
     private int height = 1080;
     private float scale = 1.5f;
+
+    public ShellApp()
+    {
+        onAnimatorTick = OnAnimatorTick;
+    }
 
     protected override void OnCreate()
     {
@@ -160,7 +166,7 @@ internal sealed class ShellApp : CoreUIApplication
     private void ScheduleNext(int delayMs)
     {
         CancelTimer();
-        animator = EcoreMainloop.AddTimer(Math.Max(0, delayMs) / 1000.0, OnAnimatorTick);
+        animator = EcoreMainloop.AddTimer(Math.Max(0, delayMs) / 1000.0, onAnimatorTick);
     }
 
     // Input and resize do not wait for the idle poll: replace the timer with an immediate one.

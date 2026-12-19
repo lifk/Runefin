@@ -446,7 +446,7 @@ fn browse_filters(s: &State, t: &tok::Theme) -> El {
     rows = rows.child(
         el().w_full()
             .scroll_x()
-            .scroll_edge_fade(28.0)
+            .t_scroll_edge_fade(28.0)
             .child(genres),
     );
 
@@ -478,7 +478,7 @@ fn browse_filters(s: &State, t: &tok::Theme) -> El {
     rows = rows.child(
         el().w_full()
             .scroll_x()
-            .scroll_edge_fade(28.0)
+            .t_scroll_edge_fade(28.0)
             .child(hub_row),
     );
     rows
@@ -597,7 +597,7 @@ fn card_section(
         .gap(12.0)
         .child(text(title).font(type_::section()).color(t.text))
         .child(
-            el().w_full().scroll_x().scroll_edge_fade(28.0).child(
+            el().w_full().scroll_x().t_scroll_edge_fade(28.0).child(
                 row().gap(CARD_GAP).focus_group().children(
                     items
                         .iter()
@@ -644,7 +644,7 @@ pub(super) fn discover_card(item: &seerr_api::DiscoverItem, s: &State, t: &tok::
                 .w(CARD_W)
                 .h(CARD_H)
                 .radius(10.0)
-                .clip_rounded(10.0)
+                .t_clip_rounded(10.0)
                 .fill(t.card)
                 .inset_edge()
                 .outline(1.0, 0.0, t.card_border)
@@ -937,9 +937,9 @@ fn request_row(request: &seerr_api::MediaRequest, s: &State, t: &tok::Theme) -> 
             el().w(82.0)
                 .h(123.0)
                 .radius(8.0)
-                .clip_rounded(8.0)
+                .t_clip_rounded(8.0)
                 .fill(t.bg)
-                .child(poster),
+                .child(poster.radius(8.0)),
         )
         .child(details)
         .children(item_id.map(|id| {
@@ -1304,9 +1304,9 @@ fn detail_body(s: &State, t: &tok::Theme) -> El {
                 .w_full()
                 .h(220.0)
                 .radius(14.0)
-                .clip_rounded(14.0)
+                .t_clip_rounded(14.0)
                 .fill(t.card)
-                .child(backdrop)
+                .child(backdrop.radius(14.0))
                 .child(el().absolute(0.0, 0.0).w_full().h_full().t_scrim(
                     std::f32::consts::PI,
                     [(0.0, t.bg.alpha(0.10)), (1.0, t.bg.alpha(0.92))],
@@ -1322,11 +1322,11 @@ fn detail_body(s: &State, t: &tok::Theme) -> El {
                 el().w(210.0)
                     .h(315.0)
                     .radius(12.0)
-                    .clip_rounded(12.0)
+                    .t_clip_rounded(12.0)
                     .fill(t.card)
                     .outline(1.0, 0.0, t.card_border)
                     .t_shadow(12.0, 28.0, t.shadow_soft)
-                    .child(poster),
+                    .child(poster.radius(12.0)),
             )
             .child(info),
     );
@@ -1387,9 +1387,9 @@ fn cast_rail(s: &State, details: &seerr_api::Details, t: &tok::Theme) -> Option<
                     el().w(96.0)
                         .h(96.0)
                         .radius(48.0)
-                        .clip_rounded(48.0)
+                        .t_clip_rounded(48.0)
                         .fill(t.card)
-                        .child(portrait),
+                        .child(portrait.radius(48.0)),
                 )
                 .child(
                     text(name)
@@ -1415,7 +1415,12 @@ fn cast_rail(s: &State, details: &seerr_api::Details, t: &tok::Theme) -> Option<
             .w_full()
             .gap(12.0)
             .child(text("Cast").font(type_::section()).color(t.text))
-            .child(el().w_full().scroll_x().scroll_edge_fade(28.0).child(rail)),
+            .child(
+                el().w_full()
+                    .scroll_x()
+                    .t_scroll_edge_fade(28.0)
+                    .child(rail),
+            ),
     )
 }
 

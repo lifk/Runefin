@@ -14,12 +14,13 @@ impl State {
         // moved while the old route is still in `last_route`. The view reads `nav_delta` once
         // and the next tick clears it.
         let previous = std::mem::replace(&mut self.last_route, self.route.clone());
+        let route_changed = self.route != previous;
         self.nav_delta = super::route_depth(&self.route) - super::route_depth(&previous);
         // Four contiguous passes, in the order the app has always run them. Ingest pulls in what
         // arrived, Derive turns answers into state, React runs timers and follow-ups, and Persist
         // flushes what the frame observed. Keeping the boundaries contiguous preserves the exact
         // order the app had before the split.
-        let mut changed = self.poll_ingest();
+        let mut changed = self.poll_ingest(route_changed);
         changed |= self.poll_derive();
         changed |= self.poll_react();
         changed |= self.poll_persist();
@@ -28,15 +29,30 @@ impl State {
 
     /// Phase 1 — Ingest: route changes, boot, deep links, worker answers, tray events and the
     /// first batch of network results. This is where the frame's inputs become state.
-    fn poll_ingest(&mut self) -> bool {
+    fn poll_ingest(&mut self, route_changed: bool) -> bool {
         // A route change makes the previous screen's images evictable; the new screen's
         // request pass repopulates the protected set.
-        if self.route != self.last_route {
+        if route_changed {
             self.current_images.clear();
-            self.last_route = self.route.clone();
+            self.pending_images.clear();
+            if !matches!(self.route, Route::Detail { .. }) {
+                self.detail_below_fold_ready = true;
+                self.detail_opened_at = None;
+            }
             if self.keyboard.open {
                 self.keyboard_reset();
             }
+        }
+        let mut detail_revealed = false;
+        if cfg!(feature = "tizen")
+            && !self.detail_below_fold_ready
+            && self
+                .detail_opened_at
+                .is_some_and(|at| at.elapsed() >= Duration::from_millis(16))
+        {
+            self.detail_below_fold_ready = true;
+            self.detail_opened_at = None;
+            detail_revealed = true;
         }
         let mut booted = false;
         if self.fetch_home && !self.home_started && self.is_signed_in() {
@@ -114,7 +130,8 @@ impl State {
             || downloads_changed
             || trickplay_changed
             || revealed
-            || !messages.is_empty();
+            || detail_revealed
+            || (!cfg!(feature = "tizen") && !messages.is_empty());
         let tray_events: Vec<rune::TrayEvent> = self
             .tray_events
             .lock()
@@ -160,8 +177,34 @@ impl State {
                 _ => {}
             }
         }
-        for message in messages {
-            self.apply(message);
+        if cfg!(feature = "tizen") {
+            for message in messages {
+                if matches!(message, Msg::Image { .. }) {
+                    self.pending_images.push_back(message);
+                } else {
+                    self.apply(message);
+                    changed = true;
+                }
+            }
+            // Mali-G51 on Tizen 9 incurs a fixed ~90 ms sync stall on eglSwapBuffers whenever
+            // ANY texture uploads. Hold decoded images while the user is actively navigating so
+            // 100% of scroll frames stay upload=0 (14-16 ms), then flush the whole batch in one
+            // idle frame once input pauses.
+            if self.pending_image_delay() == Some(Duration::ZERO) {
+                while let Some(message) = self.pending_images.pop_front() {
+                    if let Msg::Image { ref key, .. } = message
+                        && !self.requested_images.contains(key)
+                    {
+                        continue;
+                    }
+                    self.apply(message);
+                    changed = true;
+                }
+            }
+        } else {
+            for message in messages {
+                self.apply(message);
+            }
         }
         changed
     }
@@ -362,10 +405,10 @@ impl State {
             let wanted = self.theme_audio_starting;
             self.theme_audio_starting = false;
             match started {
-                Ok(player) if !wanted => player.stop(),
+                Ok(player) if !wanted => player.stop_async(),
                 Ok(player) => {
                     if let Some(old) = self.theme_audio.replace(player) {
-                        old.stop();
+                        old.stop_async();
                     }
                     self.theme_audio_title = self
                         .detail_theme_songs
@@ -382,14 +425,14 @@ impl State {
             match started {
                 Ok(player) if wanted && !self.reduce_motion => {
                     if let Some(old) = self.theme_video.replace(player) {
-                        old.stop();
+                        old.stop_async();
                     }
                     if let Some(player) = &self.theme_video {
                         player.toggle_mute();
                     }
                     self.theme_video_on = true;
                 }
-                Ok(player) => player.stop(),
+                Ok(player) => player.stop_async(),
                 Err(message) => self.show_toast(format!("Theme video: {message}")),
             }
             changed = true;
@@ -627,13 +670,14 @@ impl State {
         let tooltip = self
             .in_app
             .as_ref()
-            .map(|session| session.item.name.clone())
-            .unwrap_or_else(|| "Runefin".into());
+            .map(|session| session.item.name.as_str())
+            .unwrap_or("Runefin");
         if tooltip != self.tray_tooltip
             && let Some(tray) = &self.tray
         {
-            tray.set_tooltip(tooltip.clone());
-            self.tray_tooltip = tooltip;
+            let owned = tooltip.to_string();
+            tray.set_tooltip(owned.clone());
+            self.tray_tooltip = owned;
         }
         if self.sync_mpris() {
             changed = true;
@@ -656,5 +700,32 @@ mod tests {
             "writing the toast bumps its cell"
         );
         assert_eq!(state.toast.message.as_deref(), Some("Saved"));
+    }
+
+    #[test]
+    fn poll_clears_pinned_images_and_closes_keyboard_on_route_change() {
+        let mut state = State::from_config(crate::config::Config::fresh());
+        state.big_screen = true;
+        state.step = Step::Ready {
+            server_name: "example".into(),
+        };
+        state.fetch_home = false;
+        state.route = Route::Home;
+        let _ = state.poll();
+
+        state.current_images.insert("poster-1".into());
+        assert!(state.keyboard_enter_open("search-input"));
+        assert!(state.keyboard.open);
+
+        state.route = Route::Settings;
+        let _ = state.poll();
+        assert!(
+            state.current_images.is_empty(),
+            "route change must clear previous screen's pinned images"
+        );
+        assert!(
+            !state.keyboard.open,
+            "route change must close an open on-screen keyboard"
+        );
     }
 }

@@ -384,6 +384,7 @@ pub fn missing_seasons(present: &HashSet<i64>, tv: &seerr_api::TvDetails) -> Vec
 fn load_summaries(client: seerr_api::Client, keys: Vec<SeerrKey>) -> Result<SummaryBatch, String> {
     let queue = Mutex::new(keys.into_iter().collect::<VecDeque<_>>());
     let results = Mutex::new(Vec::new());
+    #[cfg(not(target_arch = "wasm32"))]
     std::thread::scope(|scope| {
         for _ in 0..SUMMARY_WORKERS {
             let client = client.clone();
@@ -413,6 +414,21 @@ fn load_summaries(client: seerr_api::Client, keys: Vec<SeerrKey>) -> Result<Summ
             });
         }
     });
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut queue = queue.lock().unwrap_or_else(|error| error.into_inner());
+        let mut out = results.lock().unwrap_or_else(|error| error.into_inner());
+        while let Some((media_type, tmdb_id)) = queue.pop_front() {
+            let summary = match media_type.as_str() {
+                "movie" => client.movie(tmdb_id).map(MediaSummary::from),
+                "tv" => client.tv(tmdb_id).map(MediaSummary::from),
+                _ => continue,
+            };
+            if let Ok(summary) = summary {
+                out.push(((media_type, tmdb_id), summary));
+            }
+        }
+    }
     let results = results
         .into_inner()
         .unwrap_or_else(|error| error.into_inner());

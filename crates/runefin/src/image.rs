@@ -235,16 +235,31 @@ pub fn load_or_fetch(
         if let Some(small) = placeholder.as_deref() {
             write_cached_placeholder(key, small);
         }
-        if let Some(dir) = cache_dir() {
+        if TRIM_COUNTER
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .is_multiple_of(32)
+            && let Ok(_guard) = TRIM_LOCK.try_lock()
+            && let Some(dir) = cache_dir()
+        {
             trim_cache(&dir, CACHE_MAX_ENTRIES, CACHE_MAX_BYTES);
         }
     }
     Ok(LoadedImage { bytes, placeholder })
 }
 
+static TRIM_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static TRIM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The disk cache's ceiling. Entries keep the listing cheap; bytes keep a few trickplay sprites
 /// (one 640 sprite is 2.3 MB, ten times a poster) from crowding out a library's art.
+#[cfg(all(feature = "tizen", not(feature = "desktop")))]
+const CACHE_MAX_ENTRIES: usize = 200;
+#[cfg(not(all(feature = "tizen", not(feature = "desktop"))))]
 const CACHE_MAX_ENTRIES: usize = 400;
+
+#[cfg(all(feature = "tizen", not(feature = "desktop")))]
+const CACHE_MAX_BYTES: u64 = 128 * 1024 * 1024;
+#[cfg(not(all(feature = "tizen", not(feature = "desktop"))))]
 const CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Keep the image cache bounded, oldest first. It runs after a write, on the image worker, and

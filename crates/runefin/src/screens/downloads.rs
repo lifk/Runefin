@@ -315,7 +315,7 @@ fn thumb(s: &State, entry: &Entry, t: &tok::Theme) -> El {
         .w(56.0)
         .h(84.0)
         .radius(6.0)
-        .clip_rounded(6.0)
+        .t_clip_rounded(6.0)
         .fill(top)
         .t_linear_gradient(std::f32::consts::PI, [(0.0, top), (1.0, bottom)])
         .center()

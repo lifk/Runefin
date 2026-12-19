@@ -123,19 +123,20 @@ pub(super) fn detail_screen(s: &State, detail: &DetailState) -> El {
     } else if let Some(message) = &detail.error {
         content = content.child(detail_error(message, &t));
     } else {
-        content = content.child(
-            col()
-                .key("detail-scroll")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .pb(if s.in_app_minimized { 124.0 } else { 0.0 })
-                .gap(24.0)
-                .child(hero(s, detail, &t))
-                .children(next_up(s, detail, &t))
+        let mut scroll = col()
+            .key("detail-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .pb(if s.in_app_minimized { 124.0 } else { 0.0 })
+            .gap(24.0)
+            .child(hero(s, detail, &t))
+            .children(next_up(s, detail, &t));
+        if s.detail_below_fold_ready {
+            scroll = scroll
                 .children(if detail.item.kind == "BoxSet" {
                     collection(s, detail, &t)
                 } else {
@@ -144,8 +145,9 @@ pub(super) fn detail_screen(s: &State, detail: &DetailState) -> El {
                 .children(collections_row(s, &t))
                 .children(cast(s, detail, &t))
                 .children(extras(s, &t))
-                .children(similar(s, detail, &t)),
-        );
+                .children(similar(s, detail, &t));
+        }
+        content = content.child(scroll);
     }
     let page = page.child(content);
     if s.preplay_open {
@@ -411,12 +413,14 @@ fn preplay_sheet(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
         .fill(Color::BLACK.alpha(0.48))
         .on_press(|s: &mut State| s.close_preplay())
         .child(
-            theme::elevation::frosted(panel, t).transition(
+            theme::elevation::frosted(panel, t).transition(if cfg!(feature = "tizen") {
+                rune::Transition::offset(0.0, 8.0).springs(theme::motion::SHEET_PAIR)
+            } else {
                 rune::Transition::opacity()
                     .combined(rune::Transition::scale(0.97))
                     .combined(rune::Transition::offset(0.0, 8.0))
-                    .springs(theme::motion::SHEET_PAIR),
-            ),
+                    .springs(theme::motion::SHEET_PAIR)
+            }),
         )
 }
 
@@ -884,30 +888,45 @@ fn hero(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
     } else {
         (DETAIL_POSTER_W, DETAIL_POSTER_H)
     };
+    let poster_radius = if cfg!(feature = "tizen") {
+        Some(12.0)
+    } else {
+        None
+    };
     let poster = s
         .detail_image_key(&detail.item)
-        .and_then(|key| super::poster_layers(s, &key, SurfaceFit::Fill))
+        .and_then(|key| super::poster_layers_radius(s, &key, SurfaceFit::Fill, poster_radius))
         // The card that opened the page already fetched this poster at card size; drawing that
         // copy beats initials until the 520-wide one lands.
         .or_else(|| {
-            s.image_key(&detail.item)
-                .and_then(|key| super::poster_layers(s, &key, SurfaceFit::Fill))
+            s.image_key(&detail.item).and_then(|key| {
+                super::poster_layers_radius(s, &key, SurfaceFit::Fill, poster_radius)
+            })
         })
-        .unwrap_or_else(|| placeholder(&detail.item, t));
-    let poster = el()
+        .unwrap_or_else(|| {
+            if cfg!(feature = "tizen") {
+                placeholder(&detail.item, t).radius(12.0)
+            } else {
+                placeholder(&detail.item, t)
+            }
+        });
+    let mut poster_el = el()
         .key("detail-poster")
         .w(poster_w)
         .h(poster_h)
         .radius(12.0)
-        .clip_rounded(12.0)
-        .fill(t.card)
-        .matched(
-            s.detail_match_id
-                .clone()
-                .unwrap_or_else(|| format!("poster-{}", detail.item.id)),
-        )
-        .animated_changes()
-        .child(poster);
+        .fill(t.card);
+    if !cfg!(feature = "tizen") {
+        poster_el = poster_el
+            .clip_rounded(12.0)
+            .matched(
+                s.detail_match_id
+                    .clone()
+                    .unwrap_or_else(|| format!("poster-{}", detail.item.id)),
+            )
+            .animated_changes();
+    }
+    let poster = poster_el.child(poster);
 
     let title = s
         .detail_logo_key(&detail.item)
@@ -1423,7 +1442,7 @@ fn hero(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
         el().w_full()
             .min_w(0.0)
             .scroll_x()
-            .scroll_edge_fade(24.0)
+            .t_scroll_edge_fade(24.0)
             .child(season_chips(detail, t)),
     );
 
@@ -1686,7 +1705,7 @@ fn collection(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
     if detail.collection.is_empty() {
         return None;
     }
-    let members = detail.collection_sort.apply(&detail.collection);
+    let members = detail.collection_sort.apply_refs(&detail.collection);
     let watched = members
         .iter()
         .filter(|item| crate::home::is_watched(item))
@@ -1773,13 +1792,30 @@ fn collection(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
             // width would always miss the cache and leave the member as initials.
             let image = s
                 .image_key(item)
-                .and_then(|key| super::poster_layers(s, &key, SurfaceFit::Fill))
-                .unwrap_or_else(|| placeholder(item, t));
-            let open_item = item.clone();
+                .and_then(|key| {
+                    super::poster_layers_radius(
+                        s,
+                        &key,
+                        SurfaceFit::Fill,
+                        cfg!(feature = "tizen").then_some(10.0),
+                    )
+                })
+                .unwrap_or_else(|| {
+                    if cfg!(feature = "tizen") {
+                        placeholder(item, t).radius(10.0)
+                    } else {
+                        placeholder(item, t)
+                    }
+                });
+            let open_item = (*item).clone();
             let year = item
                 .production_year
                 .map(|year| year.to_string())
                 .unwrap_or_default();
+            let mut thumb = el().w(176.0).h(264.0).radius(10.0).fill(t.card);
+            if !cfg!(feature = "tizen") {
+                thumb = thumb.clip_rounded(10.0);
+            }
             line = line.child(
                 col()
                     .key(format!("collection-{}", item.id))
@@ -1793,14 +1829,7 @@ fn collection(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
                     .press_scale(0.98)
                     .cursor(rune::Cursor::Pointer)
                     .on_press(move |s: &mut State| s.open_detail_item(open_item.clone()))
-                    .child(
-                        el().w(176.0)
-                            .h(264.0)
-                            .radius(10.0)
-                            .clip_rounded(10.0)
-                            .fill(t.card)
-                            .child(image),
-                    )
+                    .child(thumb.child(image))
                     .child(
                         text(item.name.clone())
                             .font(type_::card_title())
@@ -1908,7 +1937,7 @@ fn extras(s: &State, t: &tok::Theme) -> Option<El> {
                 el().w_full()
                     .min_w(0.0)
                     .scroll_x()
-                    .scroll_edge_fade(24.0)
+                    .t_scroll_edge_fade(24.0)
                     .child(rail),
             );
     }
@@ -1920,8 +1949,25 @@ fn extra_card(s: &State, item: &Item, t: &tok::Theme) -> El {
     let key = s.image_key(item);
     let image = key
         .as_deref()
-        .and_then(|key| super::poster_layers(s, key, SurfaceFit::Fill))
-        .unwrap_or_else(|| super::placeholder(item, t));
+        .and_then(|key| {
+            super::poster_layers_radius(
+                s,
+                key,
+                SurfaceFit::Fill,
+                cfg!(feature = "tizen").then_some(8.0),
+            )
+        })
+        .unwrap_or_else(|| {
+            if cfg!(feature = "tizen") {
+                super::placeholder(item, t).radius(8.0)
+            } else {
+                super::placeholder(item, t)
+            }
+        });
+    let mut thumb = el().w(180.0).h(101.0).radius(8.0).fill(t.card);
+    if !cfg!(feature = "tizen") {
+        thumb = thumb.clip_rounded(8.0);
+    }
     col()
         .key(format!("detail-extra-{}", item.id))
         .role("button")
@@ -1932,14 +1978,7 @@ fn extra_card(s: &State, item: &Item, t: &tok::Theme) -> El {
         .press_scale(0.98)
         .cursor(rune::Cursor::Pointer)
         .on_press(move |s: &mut State| s.play_extra(play_item.clone()))
-        .child(
-            el().w(180.0)
-                .h(101.0)
-                .radius(8.0)
-                .clip_rounded(8.0)
-                .fill(t.card)
-                .child(image),
-        )
+        .child(thumb.child(image))
         .child(
             text(item.name.clone())
                 .font(type_::card_title())
@@ -1975,7 +2014,7 @@ fn similar(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
                     .w_full()
                     .min_w(0.0)
                     .scroll_x()
-                    .scroll_edge_fade(28.0)
+                    .t_scroll_edge_fade(28.0)
                     .child(row().gap(crate::theme::CARD_GAP).focus_group().children({
                         // Duplicate card keys made Rune rebuild/reorder the rail on state
                         // changes. Keep the server order but one card per series.
@@ -2286,16 +2325,20 @@ fn next_up(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
                     .press_scale(0.995)
                     .cursor(rune::Cursor::Pointer)
                     .on_press(move |s: &mut State| s.play_episode(episode.clone()))
-                    .child(
-                        el().w(256.0)
-                            .h(144.0)
-                            .radius(8.0)
-                            .clip_rounded(8.0)
-                            .fill(t.bg)
+                    .child({
+                        let mut thumb = el().w(256.0).h(144.0).radius(8.0).fill(t.bg);
+                        if !cfg!(feature = "tizen") {
+                            thumb = thumb.clip_rounded(8.0);
+                        }
+                        thumb
                             .child(
                                 el().w_full()
                                     .h_full()
-                                    .blur(if guarded { 12.0 } else { 0.0 })
+                                    .blur(if guarded && !cfg!(feature = "tizen") {
+                                        12.0
+                                    } else {
+                                        0.0
+                                    })
                                     .child(image),
                             )
                             .children(guarded.then(|| {
@@ -2309,8 +2352,8 @@ fn next_up(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
                                             .font(type_::caption())
                                             .color(Color::WHITE),
                                     )
-                            })),
-                    )
+                            }))
+                    })
                     .child(
                         col()
                             .grow(1.0)
@@ -2362,7 +2405,7 @@ fn cast(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
         .min_w(0.0)
         .gap(16.0)
         .scroll_x()
-        .scroll_edge_fade(20.0);
+        .t_scroll_edge_fade(20.0);
     let cast_cap = if cfg!(feature = "tizen") { 10 } else { 16 };
     for person in detail.item.people.iter().take(cast_cap) {
         let role = person
@@ -2417,9 +2460,7 @@ fn cast(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
                         el().w(76.0)
                             .h(76.0)
                             .radius(38.0)
-                            .pixels_fit(image.pixels(), SurfaceFit::Fill)
-                            .opacity(s.image_alpha(&key))
-                            .opacity_motion(crate::theme::motion::CONTROL),
+                            .pixels_fit(image.pixels(), SurfaceFit::Fill),
                     )
                 });
                 let face = image.unwrap_or_else(|| {
@@ -2572,18 +2613,30 @@ fn episode_row(item: &Item, s: &State, t: &tok::Theme) -> El {
                 .fill(crate::theme::accent())
                 .child(text("✓").font(type_::caption()).color(theme::on_accent()))
         }))
-        .child(
-            el().w(160.0)
-                .h(90.0)
-                .radius(6.0)
-                .clip_rounded(6.0)
-                .fill(t.bg)
-                .child(
-                    s.episode_image_key(item)
-                        .and_then(|key| super::poster_layers(s, &key, SurfaceFit::Fill))
-                        .unwrap_or_else(|| placeholder(item, t)),
-                ),
-        )
+        .child({
+            let mut thumb = el().w(160.0).h(90.0).radius(6.0).fill(t.bg);
+            if !cfg!(feature = "tizen") {
+                thumb = thumb.clip_rounded(6.0);
+            }
+            thumb.child(
+                s.episode_image_key(item)
+                    .and_then(|key| {
+                        super::poster_layers_radius(
+                            s,
+                            &key,
+                            SurfaceFit::Fill,
+                            cfg!(feature = "tizen").then_some(6.0),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        if cfg!(feature = "tizen") {
+                            placeholder(item, t).radius(6.0)
+                        } else {
+                            placeholder(item, t)
+                        }
+                    }),
+            )
+        })
         .child(
             text(label)
                 .font(type_::mono_caption())

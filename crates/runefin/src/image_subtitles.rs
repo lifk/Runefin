@@ -243,16 +243,43 @@ pub fn load(
     } else {
         let bytes = extract(client, item_id, stream_index, codec, &path)?;
         if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+            trim_cache(dir, 16, 256 * 1024 * 1024);
         }
-        let temporary = path.with_extension(format!("{}.part", codec.extension()));
-        std::fs::write(&temporary, &bytes)
-            .map_err(|error| format!("Could not cache the image subtitle: {error}"))?;
-        std::fs::rename(&temporary, &path)
-            .map_err(|error| format!("Could not finish the image subtitle cache: {error}"))?;
         bytes
     };
     ImageSubtitle::parse(codec, &bytes)
+}
+
+fn trim_cache(dir: &Path, max_entries: usize, max_bytes: u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "part") {
+                return None;
+            }
+            let metadata = entry.metadata().ok()?;
+            Some((metadata.modified().ok()?, metadata.len(), path))
+        })
+        .collect();
+    let mut over_entries = files.len().saturating_sub(max_entries);
+    let mut total: u64 = files.iter().map(|(_, bytes, _)| *bytes).sum();
+    if over_entries == 0 && total <= max_bytes {
+        return;
+    }
+    files.sort_by_key(|(modified, _, _)| *modified);
+    for (_, bytes, path) in files {
+        if over_entries == 0 && total <= max_bytes {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(bytes);
+            over_entries = over_entries.saturating_sub(1);
+        }
+    }
 }
 
 fn extract(
@@ -294,9 +321,15 @@ fn extract(
     }
     let bytes = std::fs::read(&temporary)
         .map_err(|error| format!("Could not read the extracted image subtitle: {error}"))?;
-    let _ = std::fs::remove_file(&temporary);
     if bytes.is_empty() {
+        let _ = std::fs::remove_file(&temporary);
         return Err("ffmpeg produced an empty image subtitle.".into());
+    }
+    if let Err(error) = std::fs::rename(&temporary, path) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!(
+            "Could not finish the image subtitle cache: {error}"
+        ));
     }
     Ok(bytes)
 }

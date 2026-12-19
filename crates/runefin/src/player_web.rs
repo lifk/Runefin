@@ -68,11 +68,9 @@ pub(crate) fn browser_url(url: &str, start_ms: i64) -> String {
     params.push("transcodingContainer=mp4".to_string());
     params.push("transcodingProtocol=http".to_string());
     if start_ms > 0
-        && !params.iter().any(|param| {
-            param
-                .to_ascii_lowercase()
-                .starts_with("starttimeticksticks=")
-        })
+        && !params
+            .iter()
+            .any(|param| param.to_ascii_lowercase().starts_with("starttimeticks="))
     {
         params.push(format!(
             "StartTimeTicks={}",
@@ -384,6 +382,10 @@ impl Player {
         if let Some(clip) = &self.clip {
             clip.pause();
         }
+    }
+
+    pub fn stop_async(self) {
+        self.stop();
     }
 
     pub fn path_label(&self) -> String {

@@ -1967,9 +1967,17 @@ impl State {
         let paused_changed = paused != session.paused;
         let buffering = session.player.buffering();
         let buffering_changed = buffering != session.buffering;
+        let was_next_up = self.next_up_eligible();
+        let was_segment = self.offered_in_app_segment().is_some();
+        let show_position = self.osd_visible
+            || self.in_app_minimized
+            || self.in_app_subtitles.selected.is_some()
+            || self.in_app_subtitles.image.is_some()
+            || was_next_up
+            || was_segment;
         let mut changed = changed
             || buffering_changed
-            || position != session.position_ms
+            || (show_position && position != session.position_ms)
             || duration != session.duration_ms
             || paused_changed;
         let error = session.player.error();
@@ -1986,6 +1994,11 @@ impl State {
             }
             session.paused = paused;
             session.buffering = buffering;
+        }
+        if self.next_up_eligible() != was_next_up
+            || self.offered_in_app_segment().is_some() != was_segment
+        {
+            changed = true;
         }
         if let Some(deadline) = self.sleep_deadline {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -2773,16 +2786,19 @@ impl State {
         let Some(session) = self.in_app.take() else {
             return;
         };
-        session.player.stop();
-        if session.report
-            && let Some(client) = self.client()
-        {
-            let mut stop =
-                jellyfin_api::PlaybackStop::new(session.item_id.clone(), session.position_ms);
-            stop.play_session_id = session
-                .play_session_id
-                .clone()
-                .or_else(|| Some(session.session_id.clone()));
+        let InAppSession {
+            player,
+            item_id,
+            position_ms,
+            play_session_id,
+            session_id,
+            report,
+            ..
+        } = session;
+        player.stop_async();
+        if report && let Some(client) = self.client() {
+            let mut stop = jellyfin_api::PlaybackStop::new(item_id, position_ms);
+            stop.play_session_id = play_session_id.or(Some(session_id));
             self.worker.report_stopped(client, stop);
         }
     }

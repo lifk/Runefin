@@ -15,6 +15,7 @@ pub enum TextTarget {
     ConnectPassword,
     Search,
     LibrarySearch,
+    HubFilter,
     SettingsSearch,
     SeerrSearch,
     OmdbKey,
@@ -36,6 +37,7 @@ impl TextTarget {
             "password" => TextTarget::ConnectPassword,
             "search-input" => TextTarget::Search,
             "library-search" => TextTarget::LibrarySearch,
+            "hub-filter" => TextTarget::HubFilter,
             "settings-search" => TextTarget::SettingsSearch,
             "seerr-search" => TextTarget::SeerrSearch,
             "setting-omdb-key" => TextTarget::OmdbKey,
@@ -56,6 +58,7 @@ impl TextTarget {
             TextTarget::ConnectPassword => "password",
             TextTarget::Search => "search-input",
             TextTarget::LibrarySearch => "library-search",
+            TextTarget::HubFilter => "hub-filter",
             TextTarget::SettingsSearch => "settings-search",
             TextTarget::SeerrSearch => "seerr-search",
             TextTarget::OmdbKey => "setting-omdb-key",
@@ -75,6 +78,7 @@ impl TextTarget {
             TextTarget::ConnectPassword => "Password",
             TextTarget::Search => "Search",
             TextTarget::LibrarySearch => "Search this library",
+            TextTarget::HubFilter => "Filter libraries",
             TextTarget::SettingsSearch => "Search settings",
             TextTarget::SeerrSearch => "Search Seerr",
             TextTarget::OmdbKey => "OMDb API key",
@@ -111,6 +115,7 @@ impl TextTarget {
             TextTarget::ConnectPassword => &s.password,
             TextTarget::Search => &s.search.query,
             TextTarget::LibrarySearch => &s.library_search,
+            TextTarget::HubFilter => &s.hub_filter,
             TextTarget::SettingsSearch => &s.settings_query,
             TextTarget::SeerrSearch => &s.seerr.query,
             TextTarget::OmdbKey => &s.omdb_key,
@@ -130,6 +135,7 @@ impl TextTarget {
             TextTarget::ConnectPassword => &mut s.password,
             TextTarget::Search => &mut s.search.query,
             TextTarget::LibrarySearch => &mut s.library_search,
+            TextTarget::HubFilter => &mut s.hub_filter,
             TextTarget::SettingsSearch => &mut s.settings_query,
             TextTarget::SeerrSearch => &mut s.seerr.query,
             TextTarget::OmdbKey => &mut s.omdb_key,
@@ -398,6 +404,7 @@ impl State {
             }
             TextTarget::Search
             | TextTarget::LibrarySearch
+            | TextTarget::HubFilter
             | TextTarget::SettingsSearch
             | TextTarget::SeerrSearch => {
                 self.keyboard_close();

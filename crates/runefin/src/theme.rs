@@ -319,6 +319,120 @@ pub trait TvPaint: Sized {
     ) -> El;
     fn t_scrim(self, angle: f32, stops: impl AsRef<[(f32, Color)]>) -> El;
     fn t_soft_scrim(self, angle: f32, stops: impl AsRef<[(f32, Color)]>) -> El;
+    fn t_scroll_edge_fade(self, width: f32) -> El;
+    fn t_clip_rounded(self, radius: f32) -> El;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum GradAxis {
+    TopToBottom,
+    BottomToTop,
+    LeftToRight,
+    RightToLeft,
+}
+
+fn grad_axis(angle: f32) -> GradAxis {
+    let tau = std::f32::consts::TAU;
+    let norm = ((angle % tau) + tau) % tau;
+    let q = std::f32::consts::FRAC_PI_4;
+    if (norm - std::f32::consts::FRAC_PI_2).abs() <= q {
+        GradAxis::LeftToRight
+    } else if (norm - std::f32::consts::PI).abs() <= q {
+        GradAxis::TopToBottom
+    } else if (norm - 3.0 * std::f32::consts::FRAC_PI_2).abs() <= q {
+        GradAxis::RightToLeft
+    } else {
+        GradAxis::BottomToTop
+    }
+}
+
+fn linear_to_srgb_u8(c: f32) -> u8 {
+    let c = c.clamp(0.0, 1.0);
+    let s = if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (s.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+fn sample_stops(stops: &[(f32, Color)], t: f32) -> [u8; 4] {
+    let first = stops[0];
+    if t <= first.0 {
+        return [
+            linear_to_srgb_u8(first.1.r),
+            linear_to_srgb_u8(first.1.g),
+            linear_to_srgb_u8(first.1.b),
+            (first.1.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+        ];
+    }
+    for win in stops.windows(2) {
+        let (p0, c0) = win[0];
+        let (p1, c1) = win[1];
+        if t <= p1 {
+            let span = (p1 - p0).max(1e-5);
+            let u = ((t - p0) / span).clamp(0.0, 1.0);
+            let r = c0.r + (c1.r - c0.r) * u;
+            let g = c0.g + (c1.g - c0.g) * u;
+            let b = c0.b + (c1.b - c0.b) * u;
+            let a = c0.a + (c1.a - c0.a) * u;
+            return [
+                linear_to_srgb_u8(r),
+                linear_to_srgb_u8(g),
+                linear_to_srgb_u8(b),
+                (a.clamp(0.0, 1.0) * 255.0).round() as u8,
+            ];
+        }
+    }
+    let last = stops[stops.len() - 1];
+    [
+        linear_to_srgb_u8(last.1.r),
+        linear_to_srgb_u8(last.1.g),
+        linear_to_srgb_u8(last.1.b),
+        (last.1.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+    ]
+}
+
+fn cached_gradient_pixels(angle: f32, stops: &[(f32, Color)]) -> &'static Pixels {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    type Key = (GradAxis, Vec<(u16, [u16; 4])>);
+    static CACHE: OnceLock<Mutex<HashMap<Key, &'static Pixels>>> = OnceLock::new();
+
+    let axis = grad_axis(angle);
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 65535.0).round() as u16;
+    let key: Key = (
+        axis,
+        stops
+            .iter()
+            .map(|(p, c)| (q(*p), [q(c.r), q(c.g), q(c.b), q(c.a)]))
+            .collect(),
+    );
+    let map = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pixels) = guard.get(&key) {
+        return pixels;
+    }
+    const LEN: usize = 64;
+    let mut rgba = Vec::with_capacity(LEN * 4);
+    for i in 0..LEN {
+        let u = i as f32 / (LEN - 1) as f32;
+        let t = match axis {
+            GradAxis::TopToBottom | GradAxis::LeftToRight => u,
+            GradAxis::BottomToTop | GradAxis::RightToLeft => 1.0 - u,
+        };
+        rgba.extend_from_slice(&sample_stops(stops, t));
+    }
+    let (w, h) = match axis {
+        GradAxis::TopToBottom | GradAxis::BottomToTop => (1, LEN as u32),
+        GradAxis::LeftToRight | GradAxis::RightToLeft => (LEN as u32, 1),
+    };
+    let pixels = Pixels::new();
+    pixels.set(w, h, rgba);
+    let leaked: &'static Pixels = Box::leak(Box::new(pixels));
+    guard.insert(key, leaked);
+    leaked
 }
 
 impl TvPaint for El {
@@ -351,6 +465,7 @@ impl TvPaint for El {
 
     fn t_linear_gradient(self, angle: f32, stops: impl AsRef<[(f32, Color)]>) -> El {
         if cfg!(feature = "tizen") {
+            let _ = angle;
             let stops = stops.as_ref();
             if let Some((_, first)) = stops.first()
                 && first.a >= 0.999
@@ -379,24 +494,43 @@ impl TvPaint for El {
     fn t_scrim(self, angle: f32, stops: impl AsRef<[(f32, Color)]>) -> El {
         if cfg!(feature = "tizen") {
             let stops = stops.as_ref();
+            if stops.len() >= 2 {
+                return self
+                    .pixels_fit(cached_gradient_pixels(angle, stops), rune::SurfaceFit::Fill);
+            }
             if let Some((_, strongest)) = stops.iter().max_by(|a, b| a.1.a.total_cmp(&b.1.a)) {
                 let mut flat = *strongest;
                 flat.a *= 0.62;
                 return self.fill(flat);
             }
-            self
-        } else {
-            self.linear_gradient(angle, stops)
+            return self;
         }
+        self.linear_gradient(angle, stops)
     }
 
     fn t_soft_scrim(self, angle: f32, stops: impl AsRef<[(f32, Color)]>) -> El {
         if cfg!(feature = "tizen") {
-            // A multi-stop gradient shifts the Tizen UI off the pinned rect/image pipelines;
-            // keep the scrim as the same flat translucent fill as t_scrim on TV.
             return self.t_scrim(angle, stops);
         }
         self.linear_gradient(angle, stops)
+    }
+
+    fn t_scroll_edge_fade(self, width: f32) -> El {
+        if cfg!(feature = "tizen") {
+            // Scroll edge fade allocates an offscreen FBO pass per scrolled rail on Mali-G51;
+            // skip it on Tizen to preserve the strict 1-pass frame invariant.
+            return self;
+        }
+        self.scroll_edge_fade(width)
+    }
+
+    fn t_clip_rounded(self, radius: f32) -> El {
+        if cfg!(feature = "tizen") {
+            // Rounded images and boxes draw their own rounded corners in the 1-pass shader on
+            // Tizen; `clip_rounded` allocates an offscreen FBO pass per element on Mali-G51.
+            return self;
+        }
+        self.clip_rounded(radius)
     }
 }
 
@@ -813,19 +947,21 @@ pub fn kicker_pill(label: &str, t: &Theme) -> El {
 /// A rounded accent progress bar over a translucent track.
 pub fn progress_bar(width: f32, height: f32, watched: f32) -> El {
     let r = height * 0.5;
-    rune::row()
+    let mut track = rune::row()
         .w(width)
         .h(height)
         .radius(r)
-        .clip_rounded(r)
-        .fill(Color::WHITE.alpha(0.18))
-        .child(
-            el().w((width * watched).max(height))
-                .h(height)
-                .radius(r)
-                .fill(accent())
-                .motion(motion::PROGRESS),
-        )
+        .fill(Color::WHITE.alpha(0.18));
+    if !cfg!(feature = "tizen") {
+        track = track.clip_rounded(r);
+    }
+    track.child(
+        el().w((width * watched).clamp(height.min(width), width))
+            .h(height)
+            .radius(r)
+            .fill(accent())
+            .motion(motion::PROGRESS),
+    )
 }
 
 /// Active left-edge accent bar for the selected navigation rail item.

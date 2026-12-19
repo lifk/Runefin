@@ -93,7 +93,7 @@ pub(super) fn keyboard(s: &State) -> El {
                 ch
             };
             let label = typed.to_string();
-            let key = format!("osk-{}", ch);
+            let key = format!("osk-{}", ch.to_ascii_lowercase());
             line_row = line_row.child(key_button(
                 &key,
                 &label,
@@ -266,7 +266,8 @@ fn rows(s: &State) -> Vec<String> {
         vec![
             "1234567890".to_string(),
             "-/:;()$&@\"".to_string(),
-            ".,?!'_+=<".to_string(),
+            ".,?!'_+=<>".to_string(),
+            "#%*^~`\\|[]{}".to_string(),
         ]
     }
 }

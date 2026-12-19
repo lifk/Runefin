@@ -514,7 +514,7 @@ fn filters_panel(s: &State, library: &LibraryState, t: &tok::Theme) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .scroll_edge_fade(16.0);
+        .t_scroll_edge_fade(16.0);
     let mut filters = row().w_full().gap(8.0).flex_wrap();
     filters = filters
         .child(toolbar_button(
@@ -761,7 +761,7 @@ fn filters_panel(s: &State, library: &LibraryState, t: &tok::Theme) -> El {
     panel = panel.children((library.studios_open).then(|| studio_panel(library, t)));
     panel = panel.children((library.tags_open).then(|| tag_panel(library, t)));
     if !library.genres.is_empty() {
-        let mut genres = row().w_full().gap(8.0).scroll_x().scroll_edge_fade(16.0);
+        let mut genres = row().w_full().gap(8.0).scroll_x().t_scroll_edge_fade(16.0);
         for genre in &library.genres {
             let id = genre.id.clone();
             let name = genre.name.clone();
@@ -882,7 +882,7 @@ fn studio_panel(library: &LibraryState, t: &tok::Theme) -> El {
         .h(34.0)
         .gap(8.0)
         .scroll_x()
-        .scroll_edge_fade(16.0);
+        .t_scroll_edge_fade(16.0);
     rail = rail.child(genre_chip(
         "Any studio",
         "studio-any",
@@ -923,7 +923,7 @@ fn tag_panel(library: &LibraryState, t: &tok::Theme) -> El {
         .h(34.0)
         .gap(8.0)
         .scroll_x()
-        .scroll_edge_fade(16.0);
+        .t_scroll_edge_fade(16.0);
     rail = rail.child(genre_chip(
         "Any tag",
         "tag-any",
@@ -960,7 +960,7 @@ fn genres_panel(library: &LibraryState, t: &tok::Theme) -> El {
         .px(theme::gutter())
         .gap(8.0)
         .scroll_x()
-        .scroll_edge_fade(16.0);
+        .t_scroll_edge_fade(16.0);
     rail = rail.child(genre_chip(
         "All",
         "genre-all",
@@ -1346,14 +1346,13 @@ fn library_list_row(item: &Item, s: &State, t: &tok::Theme) -> El {
                 let item = item.clone();
                 move |s: &mut State| s.open_detail_item(item.clone())
             })
-            .child(
-                el().w(40.0)
-                    .h(56.0)
-                    .radius(5.0)
-                    .clip_rounded(5.0)
-                    .fill(t.card)
-                    .child(poster),
-            )
+            .child({
+                let mut thumb = el().w(40.0).h(56.0).radius(5.0).fill(t.card);
+                if !cfg!(feature = "tizen") {
+                    thumb = thumb.clip_rounded(5.0);
+                }
+                thumb.child(poster)
+            })
             .child(
                 col()
                     .grow(1.0)
@@ -1611,9 +1610,7 @@ fn library_summary(library: &LibraryState) -> String {
         && let Some(runtime) = library
             .items
             .iter()
-            .map(jellyfin_api::Item::runtime_ms)
-            .collect::<Option<Vec<i64>>>()
-            .map(|runtimes| runtimes.iter().sum::<i64>())
+            .try_fold(0i64, |acc, item| item.runtime_ms().map(|ms| acc + ms))
         && runtime > 0
     {
         parts.push(runtime_label(runtime));

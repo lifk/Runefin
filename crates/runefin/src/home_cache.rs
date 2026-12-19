@@ -123,18 +123,26 @@ pub fn save_soon(server: String, user: String, home: HomeData) {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        static PENDING: OnceLock<Mutex<Option<(String, String, HomeData)>>> = OnceLock::new();
-        let pending = PENDING.get_or_init(|| Mutex::new(None));
-        *pending.lock().unwrap_or_else(|e| e.into_inner()) = Some((server, user, home));
+        use std::sync::Condvar;
+        type PendingHome = (Mutex<Option<(String, String, HomeData)>>, Condvar);
+        static PENDING: OnceLock<PendingHome> = OnceLock::new();
+        let (lock, cvar) = PENDING.get_or_init(|| (Mutex::new(None), Condvar::new()));
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = Some((server, user, home));
+        cvar.notify_one();
         static THREAD: OnceLock<()> = OnceLock::new();
         if THREAD.set(()).is_ok() {
             std::thread::Builder::new()
                 .name("runefin-home-cache".into())
                 .spawn(|| {
-                    let pending = PENDING.get().expect("pending slot");
+                    let (lock, cvar) = PENDING.get().expect("pending slot");
                     loop {
+                        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        while guard.is_none() {
+                            guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+                        }
+                        drop(guard);
                         std::thread::sleep(SETTLE);
-                        let next = pending.lock().unwrap_or_else(|e| e.into_inner()).take();
+                        let next = lock.lock().unwrap_or_else(|e| e.into_inner()).take();
                         if let Some((server, user, home)) = next
                             && let Some(path) = path_for(&server, &user)
                         {

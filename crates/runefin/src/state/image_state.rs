@@ -470,6 +470,7 @@ impl State {
         self.images.clear();
         self.placeholders.clear();
         self.image_fades.clear();
+        self.pending_images.clear();
         self.image_order.clear();
         self.requested_images.clear();
         self.current_images.clear();

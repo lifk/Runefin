@@ -129,7 +129,15 @@ pub(super) fn live_tv_screen(s: &State) -> El {
     } else if s.live.guide_open {
         guide_grid(s, &t)
     } else {
-        let mut list = col().key("live-channels").w_full().gap(10.0);
+        let mut list = col()
+            .key("live-channels")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .gap(10.0)
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            });
         for channel in s
             .live
             .channels
@@ -270,9 +278,9 @@ fn channel_row(s: &State, channel: &jellyfin_api::Item, t: &tok::Theme) -> El {
             el().w(76.0)
                 .h(84.0)
                 .radius(8.0)
-                .clip_rounded(8.0)
+                .t_clip_rounded(8.0)
                 .fill(Color::WHITE.alpha(0.05))
-                .child(image),
+                .child(image.radius(8.0)),
         )
         .child(
             col()
@@ -598,7 +606,7 @@ fn guide_grid(s: &State, t: &tok::Theme) -> El {
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
-        .scroll_edge_fade(18.0)
+        .t_scroll_edge_fade(18.0)
         .child(grid)
 }
 
@@ -685,7 +693,7 @@ fn live_preview(s: &State, t: &tok::Theme) -> Option<El> {
             .w_full()
             .h(112.0)
             .radius(10.0)
-            .clip_rounded(10.0)
+            .t_clip_rounded(10.0)
             .fill(t.card)
             .surface_sheen()
             .inset_edge()
@@ -697,9 +705,9 @@ fn live_preview(s: &State, t: &tok::Theme) -> Option<El> {
                 el().w(164.0)
                     .h(92.0)
                     .radius(7.0)
-                    .clip_rounded(7.0)
+                    .t_clip_rounded(7.0)
                     .fill(t.bg)
-                    .child(image),
+                    .child(image.radius(7.0)),
             )
             .child(
                 col()
@@ -898,7 +906,7 @@ fn guide_row(s: &State, channel: &Item, now: i64, slice_seconds: i64, t: &tok::T
                     .h(58.0)
                     .px(10.0)
                     .radius(6.0)
-                    .clip_rounded(6.0)
+                    .t_clip_rounded(6.0)
                     .fill(if current {
                         crate::theme::accent().alpha(0.20)
                     } else {

@@ -285,6 +285,10 @@ impl Player {
         }
     }
 
+    pub fn stop_async(self) {
+        self.stop();
+    }
+
     pub fn path_label(&self) -> String {
         "AVPlay".to_string()
     }

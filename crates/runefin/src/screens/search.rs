@@ -4,6 +4,7 @@ use jellyfin_api::Item;
 use rune::tok;
 
 use crate::theme::FocusVisual;
+use crate::theme::TvPaint as _;
 use crate::theme::{self, type_};
 use rune::{El, ScrollSpec, col, el, row, text, text_input};
 
@@ -357,7 +358,7 @@ fn seerr_section(s: &State, t: &tok::Theme) -> Option<El> {
                     .color(t.text),
             )
             .child(
-                el().w_full().scroll_x().scroll_edge_fade(28.0).child(
+                el().w_full().scroll_x().t_scroll_edge_fade(28.0).child(
                     row().gap(CARD_GAP).focus_group().children(
                         items
                             .into_iter()
@@ -499,7 +500,7 @@ fn rail(title: &str, key: &str, items: &[Item], s: &State, t: &tok::Theme) -> El
         el().w_full()
             .min_w(0.0)
             .scroll_x()
-            .scroll_edge_fade(24.0)
+            .t_scroll_edge_fade(24.0)
             .child(
                 row()
                     .gap(CARD_GAP)

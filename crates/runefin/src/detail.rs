@@ -57,8 +57,8 @@ impl CollectionSort {
 
     /// A sorted copy. Year is newest first and runtime longest first; both fall back to the
     /// name so two items from the same year keep a stable order.
-    pub fn apply(self, items: &[Item]) -> Vec<Item> {
-        let mut out = items.to_vec();
+    pub fn apply_refs(self, items: &[Item]) -> Vec<&Item> {
+        let mut out: Vec<&Item> = items.iter().collect();
         match self {
             CollectionSort::Server => {}
             CollectionSort::Name => out.sort_by_key(|item| item.name.to_lowercase()),
@@ -155,28 +155,63 @@ impl DetailState {
 
 /// The item plus, for a series, its seasons and the first season's episodes.
 pub fn load(client: &Client, id: &str) -> Result<DetailPage, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let (item, local_trailers) = std::thread::scope(|scope| {
+        let trailers = (!crate::state::LEAN_FETCH)
+            .then(|| scope.spawn(|| client.local_trailers(id).unwrap_or_default()));
+        let item = client.item(id).map_err(|e| e.user_message());
+        let local_trailers = trailers
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default();
+        (item, local_trailers)
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    let item = item?;
+    #[cfg(target_arch = "wasm32")]
     let item = client.item(id).map_err(|e| e.user_message())?;
-    let mut seasons = Vec::new();
-    let mut episodes = Vec::new();
-    let mut next_up = None;
-    let mut collection = Vec::new();
-    if item.kind == "Series" {
-        seasons = children(client, &item.id, "Season")?;
-        if let Some(first) = seasons.first() {
-            episodes = children(client, &first.id, "Episode")?;
-        }
-        next_up = client.next_up(&item.id, 1).unwrap_or(None);
-    }
-    if item.kind == "BoxSet" {
-        collection = collection_children(client, &item.id)?;
-    }
-    // A missing trailer list is normal (most items have none) and must not fail the page. A
-    // no-JSPI page skips the extra request: the trailer button is optional, the page is not.
+    #[cfg(target_arch = "wasm32")]
     let local_trailers = if crate::state::LEAN_FETCH {
         Vec::new()
     } else {
         client.local_trailers(&item.id).unwrap_or_default()
     };
+    let mut seasons = Vec::new();
+    let mut episodes = Vec::new();
+    let mut next_up = None;
+    let mut collection = Vec::new();
+    if item.kind == "Series" {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (series_children, next) = std::thread::scope(|scope| {
+                let next_handle = scope.spawn(|| client.next_up(&item.id, 1).unwrap_or(None));
+                let seasons_res = children(client, &item.id, "Season").and_then(|seasons| {
+                    let episodes = if let Some(first) = seasons.first() {
+                        children(client, &first.id, "Episode")?
+                    } else {
+                        Vec::new()
+                    };
+                    Ok((seasons, episodes))
+                });
+                let next = next_handle.join().ok().flatten();
+                (seasons_res, next)
+            });
+            let (s, e) = series_children?;
+            seasons = s;
+            episodes = e;
+            next_up = next;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            seasons = children(client, &item.id, "Season")?;
+            if let Some(first) = seasons.first() {
+                episodes = children(client, &first.id, "Episode")?;
+            }
+            next_up = client.next_up(&item.id, 1).unwrap_or(None);
+        }
+    }
+    if item.kind == "BoxSet" {
+        collection = collection_children(client, &item.id)?;
+    }
     Ok(DetailPage {
         item,
         seasons,
@@ -222,7 +257,9 @@ fn children(client: &Client, parent: &str, kind: &'static str) -> Result<Vec<Ite
     query.include_types = vec![kind];
     query.sort_by = Some(SortBy::SortName);
     query.limit = 300;
-    query.extra_fields = Some("Chapters,Trickplay".into());
+    if kind != "Season" {
+        query.extra_fields = Some("Chapters,Trickplay".into());
+    }
     let mut items = client.items(&query).map_err(|e| e.user_message())?.items;
     if kind == "Season" {
         items.sort_by_key(|item| (item.index_number.unwrap_or(0), item.name.clone()));
@@ -559,11 +596,16 @@ mod tests {
         b.production_year = Some(2024);
         b.run_time_ticks = Some(10_000 * 60_000 * 30);
         let items = vec![a, b];
-        let ids = |sorted: Vec<Item>| sorted.into_iter().map(|item| item.id).collect::<Vec<_>>();
-        assert_eq!(ids(CollectionSort::Server.apply(&items)), ["a", "b"]);
-        assert_eq!(ids(CollectionSort::Name.apply(&items)), ["b", "a"]);
-        assert_eq!(ids(CollectionSort::Year.apply(&items)), ["b", "a"]);
-        assert_eq!(ids(CollectionSort::Runtime.apply(&items)), ["a", "b"]);
+        let ids = |sorted: Vec<&Item>| {
+            sorted
+                .into_iter()
+                .map(|item| item.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(CollectionSort::Server.apply_refs(&items)), ["a", "b"]);
+        assert_eq!(ids(CollectionSort::Name.apply_refs(&items)), ["b", "a"]);
+        assert_eq!(ids(CollectionSort::Year.apply_refs(&items)), ["b", "a"]);
+        assert_eq!(ids(CollectionSort::Runtime.apply_refs(&items)), ["a", "b"]);
         assert_eq!(
             items
                 .iter()

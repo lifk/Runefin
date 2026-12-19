@@ -233,6 +233,7 @@ struct DownloadQueue {
     jobs: VecDeque<DownloadJob>,
     /// Every job the UI may still pause or cancel, running or queued.
     controls: HashMap<String, Arc<DownloadControl>>,
+    closed: bool,
 }
 
 /// One download at a time, on its own thread: a background copy must never compete with the
@@ -295,13 +296,21 @@ fn download_worker(
             let (slot, ready) = &*downloads;
             let mut slot = slot.lock().unwrap_or_else(|error| error.into_inner());
             loop {
+                if slot.closed {
+                    return;
+                }
                 if let Some(job) = slot.jobs.pop_front() {
                     break job;
                 }
                 slot = ready.wait(slot).unwrap_or_else(|error| error.into_inner());
             }
         };
+        let id = job.id.clone();
         run_download(job, &queue, &wake);
+        let (slot, _) = &*downloads;
+        if let Ok(mut slot) = slot.lock() {
+            slot.controls.remove(&id);
+        }
     }
 }
 
@@ -458,6 +467,9 @@ impl Worker {
         let images = Arc::new((Mutex::new(ImageQueue::default()), Condvar::new()));
         // Several fetchers, not one. Posters are independent requests; a serial queue made a
         // rail fill one card at a time even when the server and link could answer together.
+        #[cfg(all(feature = "tizen", not(feature = "desktop")))]
+        const IMAGE_WORKERS: usize = 2;
+        #[cfg(not(all(feature = "tizen", not(feature = "desktop"))))]
         const IMAGE_WORKERS: usize = 4;
         #[cfg(not(target_arch = "wasm32"))]
         for index in 0..IMAGE_WORKERS {
@@ -963,6 +975,11 @@ impl Worker {
 impl Drop for Worker {
     fn drop(&mut self) {
         let (slot, ready) = &*self.images;
+        if let Ok(mut slot) = slot.lock() {
+            slot.closed = true;
+        }
+        ready.notify_all();
+        let (slot, ready) = &*self.downloads;
         if let Ok(mut slot) = slot.lock() {
             slot.closed = true;
         }

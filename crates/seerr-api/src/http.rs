@@ -158,10 +158,14 @@ fn fetch(
     let timer = controller.as_ref().and_then(|controller| {
         init.set_signal(Some(&controller.signal()));
         let controller = controller.clone();
-        let callback = wasm_bindgen::closure::Closure::once_into_js(move || controller.abort());
-        window
-            .set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 30_000)
-            .ok()
+        let callback = wasm_bindgen::closure::Closure::once(move || controller.abort());
+        let id = window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(
+                callback.as_ref().unchecked_ref(),
+                30_000,
+            )
+            .ok()?;
+        Some((id, callback))
     });
     let payload: Option<JsValue> = body.map(|bytes| js_sys::Uint8Array::from(bytes).into());
     init.set_body(payload.as_ref().unwrap_or(&JsValue::NULL));
@@ -186,7 +190,7 @@ fn fetch(
             Err(HttpError::Status { code: status, body })
         }
     })();
-    if let Some(timer) = timer {
+    if let Some((timer, _callback)) = timer {
         window.clear_timeout_with_handle(timer);
     }
     outcome

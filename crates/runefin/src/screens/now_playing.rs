@@ -74,7 +74,7 @@ pub(super) fn now_playing(s: &State) -> El {
         .w(220.0)
         .h(330.0)
         .radius(12.0)
-        .clip_rounded(12.0)
+        .t_clip_rounded(12.0)
         .fill(t.card)
         .child(poster);
 

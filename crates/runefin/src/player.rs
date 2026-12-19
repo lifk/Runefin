@@ -664,16 +664,32 @@ impl Player {
         let _ = self.pipeline.set_state(gst::State::Null);
         let _ = self.pipeline.state(gst::ClockTime::from_seconds(2));
     }
+
+    /// Tear down the pipeline on a background thread so closing playback never stalls the UI
+    /// thread waiting on GStreamer state transitions.
+    pub fn stop_async(self) {
+        self.stopped.store(true, Ordering::Relaxed);
+        let _ = std::thread::Builder::new()
+            .name("runefin-gst-stop".into())
+            .spawn(move || {
+                let _ = self.pipeline.set_state(gst::State::Null);
+                let _ = self.pipeline.state(gst::ClockTime::from_seconds(2));
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                drop(self);
+            });
+    }
 }
 
 impl Drop for Player {
     fn drop(&mut self) {
-        self.stopped.store(true, Ordering::Relaxed);
-        let _ = self.pipeline.set_state(gst::State::Null);
-        let _ = self.pipeline.state(gst::ClockTime::from_seconds(2));
-        // The sink's streaming thread can still be unwinding a flush seek when the state
-        // change returns. Give it a beat before the pipeline and surface are dropped.
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        let was_stopped = self.stopped.swap(true, Ordering::Relaxed);
+        if !was_stopped {
+            let _ = self.pipeline.set_state(gst::State::Null);
+            let _ = self.pipeline.state(gst::ClockTime::from_seconds(2));
+            // The sink's streaming thread can still be unwinding a flush seek when the state
+            // change returns. Give it a beat before the pipeline and surface are dropped.
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
     }
 }
 

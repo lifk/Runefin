@@ -240,6 +240,7 @@ impl LibraryState {
     pub fn queue_query(&self) -> ItemQuery {
         let mut query = self.query();
         query.start_index = 0;
+        query.extra_fields = None;
         query.limit = if self.total > 0 {
             (self.total as u32).min(5_000)
         } else {
@@ -287,8 +288,6 @@ impl LibraryState {
             query.is_4k = self.only_4k;
             query.missing_only = self.missing_only;
             query.unaired_only = self.unaired_only;
-            query.missing_only = self.missing_only;
-            query.unaired_only = self.unaired_only;
             query.search = self.search.clone();
             return query;
         }
@@ -329,9 +328,12 @@ impl LibraryState {
         query.unaired_only = self.unaired_only;
         query.search = self.search.clone();
         // Capability badges need the streams; without this the server omits them and every
-        // card would look SDR and subtitle-less.
-        query.extra_fields =
-            Some("MediaSources,MediaStreams,DateCreated,SpecialFeatureCount".into());
+        // card would look SDR and subtitle-less. Series have no MediaSources.
+        query.extra_fields = if self.collection_type.as_deref() == Some("tvshows") {
+            Some("DateCreated,SpecialFeatureCount".into())
+        } else {
+            Some("MediaSources,MediaStreams,DateCreated,SpecialFeatureCount".into())
+        };
         query
     }
 

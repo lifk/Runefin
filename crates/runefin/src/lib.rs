@@ -125,9 +125,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let screen = screens::view(s, cx);
     // The halo is a sibling of the whole screen, at the focused poster's window rect: the rail's
     // scroll viewport clips its own children, never this overlay.
-    let screen = if cfg!(feature = "tizen") {
-        screen
-    } else if let Some(rect) = s.focused_card_rect {
+    let screen = if let Some(rect) = s.focused_card_rect {
         screen.child(crate::theme::focus_glow(rect))
     } else {
         screen
@@ -472,8 +470,11 @@ fn poll(s: &mut State, _clock: f64, tx: &mut Tx) -> bool {
     }
     // The keyboard opens on the field's focus edge, then takes focus itself. The focus
     // request is queued after the screen's own request so the sheet wins the frame.
-    let focused = tx.focused().map(str::to_owned);
-    if s.keyboard_observe(focused.as_deref(), s.big_screen) {
+    let keyboard_changed = {
+        let focused = tx.focused();
+        s.keyboard_observe(focused, s.big_screen)
+    };
+    if keyboard_changed {
         changed = true;
     }
     if let Some(key) = s.keyboard.take_focus() {
@@ -504,15 +505,22 @@ fn poll(s: &mut State, _clock: f64, tx: &mut Tx) -> bool {
     }
     // A loading skeleton is a live surface. Keep a frame scheduled until the first home answer
     // arrives so a window that starts unfocused cannot sit frozen behind another app.
-    if s.is_signed_in() && !s.home_loaded {
+    if s.is_signed_in() && !s.home_loaded || s.detail_below_fold_pending() {
         tx.wake_after(std::time::Duration::from_millis(16));
+    }
+    if let Some(delay) = s.pending_image_delay() {
+        tx.wake_after(delay.max(std::time::Duration::from_millis(16)));
     }
     // A live capture can hold each virtual frame long enough for the real image/API workers to
     // catch up. It is opt-in and never set by the app itself.
-    if let Ok(ms) = std::env::var("RUNEFIN_LIVE_FRAME_MS")
-        && let Ok(ms) = ms.parse::<u64>()
-    {
-        std::thread::sleep(std::time::Duration::from_millis(ms.min(50)));
+    static LIVE_FRAME_MS: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    if let Some(ms) = *LIVE_FRAME_MS.get_or_init(|| {
+        std::env::var("RUNEFIN_LIVE_FRAME_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|ms| ms.min(50))
+    }) {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
     }
     trace_slow_poll(started.elapsed());
     changed
@@ -593,7 +601,11 @@ fn tv_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     });
     // A focused volume slider spends Up/Down on the level, so Left/Right stay free to move to
     // the next control; otherwise the row had no way past the slider to the gear.
-    if s.in_app.is_some() && s.osd_visible && focused.as_deref() == Some("in-app-volume-slider") {
+    if s.in_app.is_some()
+        && !s.in_app_minimized
+        && s.osd_visible
+        && focused.as_deref() == Some("in-app-volume-slider")
+    {
         match action {
             tv_input::TvAction::Up => {
                 s.adjust_in_app_volume(0.05);
@@ -609,6 +621,7 @@ fn tv_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     // On the timeline, Left/Right move the preview and OK commits it.
     if s.big_screen
         && s.in_app.is_some()
+        && !s.in_app_minimized
         && s.osd_visible
         && focused.as_deref() == Some("in-app-seek")
     {
@@ -631,9 +644,15 @@ fn tv_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if !action.is_direction() {
         return false;
     }
-    // A text field keeps Left/Right for its caret; Up/Down still leave it for the rows or zones.
+    // A text field keeps Left/Right for its caret when it has text; an empty field in
+    // big-screen mode lets Left/Right step to adjacent zones (such as the sidebar).
     if matches!(action, tv_input::TvAction::Left | tv_input::TvAction::Right)
-        && focused.as_deref().is_some_and(tv_input::is_text_field)
+        && focused.as_deref().is_some_and(|key| {
+            tv_input::is_text_field(key)
+                && (!s.big_screen
+                    || crate::state::TextTarget::from_key(key)
+                        .is_some_and(|target| !target.edit(s).text.is_empty()))
+        })
     {
         return false;
     }
@@ -684,6 +703,9 @@ fn tv_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// Esc pops the top screen: detail goes back to its card, a library goes home.
 fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    if cfg!(feature = "tizen") {
+        s.note_input();
+    }
     // A rebind captures exactly one key. Escape cancels; everything else is swallowed so the
     // key does not also act while the reader is choosing it.
     if s.rebinding.is_some() {
@@ -713,7 +735,8 @@ fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if key.key == Key::ContextMenu && s.keyboard.manual_open(tx.focused()) {
         return true;
     }
-    if key.key == Key::Enter
+    if (key.key == Key::Enter
+        || (s.big_screen && matches!(&key.key, Key::Text(text) if text == " ")))
         && let Some(focused) = tx.focused().map(str::to_owned)
         && s.keyboard_enter_open(&focused)
     {
@@ -749,12 +772,12 @@ fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.close_overlay(overlay);
         return true;
     }
-    if key.key == Key::ContextMenu && s.in_app.is_some() {
+    if key.key == Key::ContextMenu && s.in_app.is_some() && !s.in_app_minimized {
         // A controller's Start: the player's gear, the one menu the couch needs.
         s.toggle_in_app_gear();
         return true;
     }
-    if s.in_app.is_some() {
+    if s.in_app.is_some() && !s.in_app_minimized {
         s.show_in_app_osd();
         match &key.key {
             // A CEC remote's OK arrives as Return. With nothing focused it is the play/pause
@@ -891,7 +914,7 @@ fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if key.key != Key::Escape {
         return false;
     }
-    if s.in_app.is_some() {
+    if s.in_app.is_some() && !s.in_app_minimized {
         s.stop_in_app();
         return true;
     }
@@ -909,7 +932,7 @@ fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if matches!(
         &s.route,
-        Route::Remote | Route::LiveTv | Route::Settings | Route::Libraries
+        Route::Remote | Route::LiveTv | Route::Settings | Route::Libraries | Route::Downloads
     ) {
         s.go_home();
         return true;
@@ -3989,7 +4012,7 @@ mod tests {
         state.shortcuts_open = false;
         assert_eq!(
             state.take_focus_key().as_deref(),
-            Some("nav-controls"),
+            Some("detail-play"),
             "closing returns to the item that opened it"
         );
         assert!(state.take_focus_key().is_none(), "one request per edge");
@@ -7566,7 +7589,7 @@ mod tests {
         state.osd_visible = true;
         let mut rt = Runtime::new(state, view, (1280.0, 800.0), env);
         rt.frame(0.0);
-        for key in ["in-app-next", "in-app-next-play", "in-app-next-dismiss"] {
+        for key in ["in-app-next", "in-app-next-play", "in-app-next-credits"] {
             assert!(rt.find(key).is_some(), "{key} is on screen and addressable");
         }
 

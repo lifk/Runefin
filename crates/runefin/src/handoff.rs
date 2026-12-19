@@ -55,6 +55,7 @@ impl PlaybackHandle {
 impl Drop for PlaybackHandle {
     fn drop(&mut self) {
         let _ = self.child.kill();
+        let _ = self.child.wait();
         let _ = std::fs::remove_file(&self.socket);
     }
 }

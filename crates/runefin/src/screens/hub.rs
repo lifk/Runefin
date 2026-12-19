@@ -40,7 +40,7 @@ pub(super) fn libraries_screen(s: &State) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .scroll_edge_fade(28.0)
+        .t_scroll_edge_fade(28.0)
         .padding(32.0)
         .gap(18.0)
         .child(
@@ -258,86 +258,95 @@ fn tile(
     let (wash_top, wash_bottom) = theme::palette(&library.id);
     let badge_size = if large { 34.0 } else { 26.0 };
     let footer_h = if large { 54.0 } else { 32.0 };
-    el().key(tile_key)
+    let mut tile = el()
+        .key(tile_key)
         .role("button")
         .label(format!("{} library", library.name))
         .help(format!("Open {}", library.name))
         .w(width)
         .h(height)
         .radius(10.0)
-        .clip_rounded(10.0)
         .fill(t.card)
         .t_linear_gradient(std::f32::consts::PI, [(0.0, wash_top), (1.0, wash_bottom)])
         .surface_sheen()
-        .inset_edge()
-        .children(art.map(|image| {
-            el().absolute(0.0, 0.0)
-                .w_full()
-                .h(height - footer_h)
-                .opacity(0.84)
-                .child(image)
-        }))
-        .outline(
-            1.0,
-            0.0,
-            if selected {
-                Color::WHITE.alpha(0.22)
-            } else {
-                Color::WHITE.alpha(0.08)
-            },
-        )
-        .hover(t.hover)
-        .scale(if focused { 1.03 } else { 1.0 })
-        .motion(theme::motion::HOVER)
-        .focusable(true)
-        .focus_visual(2.0)
-        .press_scale(0.98)
-        .cursor(rune::Cursor::Pointer)
-        .child(
-            el().absolute(12.0, 10.0)
-                .w(badge_size)
-                .h(badge_size)
-                .radius(badge_size * 0.5)
-                .center()
-                .fill(Color::BLACK.alpha(0.48))
-                .outline(1.0, 0.0, Color::WHITE.alpha(0.14))
-                .child(
-                    icon(glyph, if large { 18.0 } else { 14.0 }).color(Color::WHITE.alpha(0.88)),
-                ),
-        )
-        .child(
-            col()
-                .absolute(0.0, height - footer_h)
-                .w(width)
-                .h(footer_h)
-                .px(12.0)
-                .justify_center()
-                .fill(t.card.alpha(0.92))
-                .outline(1.0, 0.0, Color::WHITE.alpha(0.06))
-                .gap(1.0)
-                .child(
-                    text(library.name.clone())
-                        .font(if large {
-                            type_::section()
-                        } else {
-                            type_::card_title()
-                        })
-                        .color(t.text)
-                        .max_lines(1),
-                )
-                .children(large.then(|| {
-                    text(theme::collection_type_label(kind.as_deref()))
-                        .font(type_::caption())
-                        .color(t.text_secondary)
-                })),
-        )
-        .on_press(move |s: &mut State| {
-            if is_live {
-                s.open_live_tv();
-            } else {
-                s.open_library(id.clone(), name.clone(), kind.clone());
-            }
-        })
+        .inset_edge();
+    if !cfg!(feature = "tizen") {
+        tile = tile.clip_rounded(10.0);
+    }
+    tile.children(art.map(|image| {
+        let mut art_box = el()
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h(height - footer_h)
+            .child(image);
+        if !cfg!(feature = "tizen") {
+            art_box = art_box.opacity(0.84);
+        }
+        art_box
+    }))
+    .outline(
+        1.0,
+        0.0,
+        if selected {
+            Color::WHITE.alpha(0.22)
+        } else {
+            Color::WHITE.alpha(0.08)
+        },
+    )
+    .hover(t.hover)
+    .scale(if focused && !cfg!(feature = "tizen") {
+        1.03
+    } else {
+        1.0
+    })
+    .motion(theme::motion::HOVER)
+    .focusable(true)
+    .focus_visual(2.0)
+    .press_scale(0.98)
+    .cursor(rune::Cursor::Pointer)
+    .child(
+        el().absolute(12.0, 10.0)
+            .w(badge_size)
+            .h(badge_size)
+            .radius(badge_size * 0.5)
+            .center()
+            .fill(Color::BLACK.alpha(0.48))
+            .outline(1.0, 0.0, Color::WHITE.alpha(0.14))
+            .child(icon(glyph, if large { 18.0 } else { 14.0 }).color(Color::WHITE.alpha(0.88))),
+    )
+    .child(
+        col()
+            .absolute(0.0, height - footer_h)
+            .w(width)
+            .h(footer_h)
+            .px(12.0)
+            .justify_center()
+            .fill(t.card.alpha(0.92))
+            .outline(1.0, 0.0, Color::WHITE.alpha(0.06))
+            .gap(1.0)
+            .child(
+                text(library.name.clone())
+                    .font(if large {
+                        type_::section()
+                    } else {
+                        type_::card_title()
+                    })
+                    .color(t.text)
+                    .max_lines(1),
+            )
+            .children(large.then(|| {
+                text(theme::collection_type_label(kind.as_deref()))
+                    .font(type_::caption())
+                    .color(t.text_secondary)
+            })),
+    )
+    .on_press(move |s: &mut State| {
+        if is_live {
+            s.open_live_tv();
+        } else {
+            s.open_library(id.clone(), name.clone(), kind.clone());
+        }
+    })
 }
 
 fn action(

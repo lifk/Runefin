@@ -39,9 +39,10 @@ pub fn owns_screen(s: &State) -> bool {
     }
     // While the player is up its hidden OSD must not inherit ownership from the route beneath
     // it: a direction key then falls through to on_key, which reveals the OSD and acts on the
-    // player instead of being swallowed by the router.
-    if s.in_app.is_some() {
-        return s.osd_visible;
+    // player instead of being swallowed by the router. When minimized, the underlying route owns
+    // the screen again.
+    if s.in_app.is_some() && !s.in_app_minimized {
+        return s.osd_visible || s.still_watching_open || s.resume_conflict.is_some();
     }
     matches!(
         s.route,
@@ -50,6 +51,7 @@ pub fn owns_screen(s: &State) -> bool {
             | Route::Detail { .. }
             | Route::Search { .. }
             | Route::Person { .. }
+            | Route::SeerrPerson { .. }
             | Route::Seerr
             | Route::SeerrDetail { .. }
             | Route::LiveTv
@@ -65,8 +67,21 @@ pub fn step(s: &State, focused: Option<&str>, action: TvAction) -> Option<String
     if !action.is_direction() {
         return None;
     }
-    let (mut zones, sidebar) = zones(s);
-    zones.retain(|zone| !zone.keys.is_empty());
+    let (zones, sidebar) = zones(s);
+    let mut remap = vec![None; zones.len()];
+    let mut kept = Vec::with_capacity(zones.len());
+    for (old_idx, zone) in zones.into_iter().enumerate() {
+        if !zone.keys.is_empty() {
+            remap[old_idx] = Some(kept.len());
+            kept.push(zone);
+        }
+    }
+    for zone in &mut kept {
+        zone.parent = zone
+            .parent
+            .and_then(|parent| remap.get(parent).copied().flatten());
+    }
+    let zones = kept;
     let first = zones.first()?;
     let Some(focused) = focused else {
         // Nothing focused: the first content item is a better start than doing nothing.
@@ -129,7 +144,15 @@ pub fn step(s: &State, focused: Option<&str>, action: TvAction) -> Option<String
         TvAction::Right => None,
         TvAction::Up if row > 0 => Some(zone.keys[idx - cols].clone()),
         TvAction::Up => adjacent(&zones, sidebar, zi, idx, -1),
-        TvAction::Down if idx + cols < zone.keys.len() => Some(zone.keys[idx + cols].clone()),
+        TvAction::Down
+            if {
+                let last_row = zone.keys.len().saturating_sub(1) / cols;
+                row < last_row
+            } =>
+        {
+            let next = (idx + cols).min(zone.keys.len() - 1);
+            Some(zone.keys[next].clone())
+        }
         TvAction::Down => adjacent(&zones, sidebar, zi, idx, 1),
         _ => None,
     }
@@ -233,27 +256,40 @@ fn zones(s: &State) -> (Vec<Zone>, bool) {
             false,
         );
     }
-    if s.in_app.is_some() {
+    if s.in_app.is_some() && !s.in_app_minimized {
         return (in_app_zones(s), false);
     }
     if s.shelf.is_some() {
         return (shelf_zones(s), true);
     }
-    match &s.route {
+    let (mut built, has_sidebar) = match &s.route {
         Route::Home => (home_zones(s), true),
         Route::Libraries => (hub_zones(s), true),
         Route::Library { .. } => (library_zones(s), true),
         Route::Detail { .. } => (detail_zones(s), false),
-        Route::Search { .. } => (search_zones(s), false),
-        Route::Person { .. } => (person_zones(s), false),
-        Route::Seerr => (seerr_zones(s), false),
+        Route::Search { .. } => (search_zones(s), true),
+        Route::Person { .. } | Route::SeerrPerson { .. } => (person_zones(s), true),
+        Route::Seerr => (seerr_zones(s), true),
         Route::Settings => (settings_zones(s), true),
         Route::LiveTv => (live_zones(s), true),
         Route::Remote => (remote_zones(s), true),
-        Route::Downloads => (download_zones(s), false),
+        Route::Downloads => (download_zones(s), true),
         Route::SeerrDetail { .. } => (seerr_detail_zones(s), false),
-        _ => (Vec::new(), false),
+    };
+    if s.in_app_minimized && s.in_app.is_some() && !built.is_empty() {
+        built.push(Zone {
+            keys: vec![
+                "mini-player-thumb".into(),
+                "mini-player-play".into(),
+                "mini-player-stop".into(),
+                "mini-player-open".into(),
+            ],
+            columns: 0,
+            parent: has_sidebar.then_some(0),
+            parent_at: None,
+        });
     }
+    (built, has_sidebar)
 }
 
 /// Whether `key` is one of the sidebar's nav rows.
@@ -312,7 +348,11 @@ fn sidebar(_s: &State) -> Zone {
 }
 
 fn hub_zones(s: &State) -> Vec<Zone> {
-    let libraries: Vec<&jellyfin_api::LibraryView> = s.sidebar_libraries().collect();
+    let query = s.hub_filter.text.trim().to_ascii_lowercase();
+    let libraries: Vec<&jellyfin_api::LibraryView> = s
+        .sidebar_libraries()
+        .filter(|library| query.is_empty() || library.name.to_ascii_lowercase().contains(&query))
+        .collect();
     let recent: Vec<&jellyfin_api::LibraryView> = {
         let picked: Vec<_> = s
             .recent_libraries
@@ -665,6 +705,9 @@ fn library_zones(s: &State) -> Vec<Zone> {
     // The toolbar wraps onto two lines at 720p: the sort row, then the filters. One zone for
     // both made Right at the end of the sorts jump back left to the first filter.
     let mut lead = vec!["library-search".to_string()];
+    if library.search.is_some() {
+        lead.push("library-search-clear".into());
+    }
     if playlist {
         lead.push("playlist-edit".into());
     } else {
@@ -722,6 +765,24 @@ fn library_zones(s: &State) -> Vec<Zone> {
             parent_at: None,
         },
     ];
+    if s.library_selecting {
+        zones.push(Zone {
+            keys: [
+                "bulk-playlist",
+                "bulk-collection-add",
+                "bulk-collection",
+                "bulk-watched",
+                "bulk-clear",
+                "bulk-done",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            columns: 0,
+            parent: Some(0),
+            parent_at: None,
+        });
+    }
     if library.filters_open {
         zones.extend(filters_zones(s, library));
     } else if library.genres_open {
@@ -912,6 +973,22 @@ fn detail_zones(s: &State) -> Vec<Zone> {
     let Some(detail) = &s.detail else {
         return Vec::new();
     };
+    if detail.error.is_some() {
+        return vec![
+            Zone {
+                keys: vec!["detail-back".into()],
+                columns: 1,
+                parent: None,
+                parent_at: None,
+            },
+            Zone {
+                keys: vec!["detail-retry".into()],
+                columns: 1,
+                parent: Some(0),
+                parent_at: None,
+            },
+        ];
+    }
     let is_boxset = detail.item.kind == "BoxSet";
     // Mirror `detail::detail_screen`: a key that is not drawn must never take focus.
     let mut actions = Vec::new();
@@ -1012,6 +1089,49 @@ fn detail_zones(s: &State) -> Vec<Zone> {
         parent: Some(0),
         parent_at: None,
     });
+    if let Some(overview) = detail
+        .item
+        .overview
+        .as_deref()
+        .filter(|o| !o.trim().is_empty())
+        && crate::theme::plain_text(overview).chars().count() > 420
+    {
+        zones.push(Zone {
+            keys: vec!["detail-overview-toggle".into()],
+            columns: 1,
+            parent: Some(0),
+            parent_at: None,
+        });
+    }
+    if !detail.collection.is_empty() {
+        let members = detail.collection_sort.apply_refs(&detail.collection);
+        let watched = members
+            .iter()
+            .filter(|item| crate::home::is_watched(item))
+            .count();
+        let mut sort_keys: Vec<String> = crate::detail::CollectionSort::ALL
+            .iter()
+            .map(|mode| format!("collection-sort-{}", mode.label().to_lowercase()))
+            .collect();
+        if watched < members.len() {
+            sort_keys.push("detail-collection-continue".into());
+        }
+        zones.push(Zone {
+            keys: sort_keys,
+            columns: 0,
+            parent: Some(0),
+            parent_at: None,
+        });
+        zones.push(Zone {
+            keys: members
+                .iter()
+                .map(|item| format!("collection-{}", item.id))
+                .collect(),
+            columns: 5,
+            parent: Some(0),
+            parent_at: None,
+        });
+    }
     if !detail.seasons.is_empty() {
         zones.push(Zone {
             keys: detail
@@ -1132,6 +1252,55 @@ fn search_zones(s: &State) -> Vec<Zone> {
             parent_at: None,
         },
     ];
+    if s.search.scope.is_some() {
+        zones.push(Zone {
+            keys: vec!["search-scope-clear".into()],
+            columns: 1,
+            parent: Some(0),
+            parent_at: None,
+        });
+    }
+    if s.search.error.is_some() {
+        zones.push(Zone {
+            keys: vec!["search-retry".into()],
+            columns: 1,
+            parent: Some(0),
+            parent_at: None,
+        });
+        return zones;
+    }
+    if results.is_empty()
+        && s.search.seerr.results.is_empty()
+        && s.search.query.text.trim().chars().count() < 2
+    {
+        if !s.search.recents.is_empty() {
+            zones.push(Zone {
+                keys: s
+                    .search
+                    .recents
+                    .iter()
+                    .map(|term| format!("search-recent-{term}"))
+                    .collect(),
+                columns: 0,
+                parent: Some(0),
+                parent_at: None,
+            });
+        }
+        return zones;
+    }
+    if !s.search.searching && results.is_empty() {
+        let mut keys = vec!["search-clear".to_string()];
+        if s.search.scope.is_some() {
+            keys.push("search-all-libraries".into());
+        }
+        zones.push(Zone {
+            keys,
+            columns: 0,
+            parent: Some(0),
+            parent_at: None,
+        });
+        return zones;
+    }
     let rail = |prefix: &str, items: &[jellyfin_api::Item]| {
         // Mirror the screen: six cards while collapsed, every card when expanded, plus the
         // header's See all / Show less. A zone that names an undrawn card strands the router.
@@ -1222,11 +1391,44 @@ fn person_zones(s: &State) -> Vec<Zone> {
             parent_at: None,
         });
     }
-    let grid: Vec<String> = person.items.iter().skip(split).map(key).collect();
+    let remaining = person.items.len().saturating_sub(split);
+    let shown = if s.person_show_all {
+        remaining
+    } else {
+        remaining.min(36)
+    };
+    let grid: Vec<String> = person
+        .items
+        .iter()
+        .skip(split)
+        .take(shown)
+        .map(key)
+        .collect();
     if !grid.is_empty() {
         zones.push(Zone {
             keys: grid,
             columns: 5,
+            parent: Some(0),
+            parent_at: None,
+        });
+    }
+    if remaining > shown {
+        zones.push(Zone {
+            keys: vec!["person-show-all".into()],
+            columns: 1,
+            parent: Some(0),
+            parent_at: None,
+        });
+    }
+    let seerr_credits = person.seerr_only();
+    if !seerr_credits.is_empty() {
+        zones.push(Zone {
+            keys: seerr_credits
+                .iter()
+                .take(24)
+                .map(|credit| format!("person-seerr-{}", credit.id))
+                .collect(),
+            columns: 0,
             parent: Some(0),
             parent_at: None,
         });
@@ -1389,23 +1591,40 @@ fn seerr_zones(s: &State) -> Vec<Zone> {
 }
 
 fn live_zones(s: &State) -> Vec<Zone> {
+    let mut header_keys = Vec::new();
+    if let Some(id) = s.config.last_channel.as_deref()
+        && s.live.channels.iter().any(|channel| channel.id == id)
+    {
+        header_keys.push("live-last-channel".to_string());
+    }
+    header_keys.extend(
+        [
+            "live-guide-window",
+            "live-guide-toggle",
+            "live-favorites",
+            "live-refresh",
+        ]
+        .into_iter()
+        .map(String::from),
+    );
     let mut zones = vec![
         sidebar(s),
         Zone {
-            keys: [
-                "live-guide-window",
-                "live-guide-toggle",
-                "live-favorites",
-                "live-refresh",
-            ]
-            .into_iter()
-            .map(String::from)
-            .collect(),
+            keys: header_keys,
             columns: 0,
             parent: Some(0),
             parent_at: None,
         },
     ];
+    if s.live.error.is_some() {
+        zones.push(Zone {
+            keys: vec!["live-retry".into()],
+            columns: 1,
+            parent: Some(0),
+            parent_at: None,
+        });
+        return zones;
+    }
     if s.live.guide_open {
         // One zone per channel, one key per programme in the window: Left/Right walk the
         // timeline and Down changes channel. A channel with no guide data keeps its row key
@@ -1432,7 +1651,12 @@ fn live_zones(s: &State) -> Vec<Zone> {
     }
     // One row per channel: the card itself, its reminder (when there is a next program) and
     // its favourite toggle.
-    for channel in &s.live.channels {
+    for channel in s
+        .live
+        .channels
+        .iter()
+        .filter(|channel| !s.live.favorites_only || s.live.favorites.contains(&channel.id))
+    {
         let mut keys = vec![format!("live-channel-{}", channel.id)];
         if s.live.next.contains_key(&channel.id) {
             keys.push(format!("live-remind-{}", channel.id));
@@ -1487,14 +1711,25 @@ fn remote_zones(s: &State) -> Vec<Zone> {
             parent_at: None,
         },
     ];
-    // One row per session: the card, then its pause/seek/stop controls when it is playing.
-    for session in &s.remote.sessions {
-        let mut keys = vec![format!("remote-session-{}", session.id)];
-        if session.play_state.is_some() {
-            keys.push(format!("remote-pause-{}", session.id));
-            keys.push(format!("remote-seek-{}", session.id));
-            keys.push(format!("remote-stop-{}", session.id));
-        }
+    // One row per session: its playback controls (matching `remote::session_row`).
+    for session in s
+        .remote
+        .sessions
+        .iter()
+        .filter(|session| session.device_id != s.config.device_id)
+    {
+        let keys = if session.now_playing_item.is_some() {
+            vec![
+                format!("remote-pause-{}", session.id),
+                format!("remote-seek-{}", session.id),
+                format!("remote-stop-{}", session.id),
+            ]
+        } else {
+            vec![
+                format!("remote-play-{}", session.id),
+                format!("remote-stop-{}", session.id),
+            ]
+        };
         zones.push(Zone {
             keys,
             columns: 0,
@@ -1509,15 +1744,12 @@ fn seerr_detail_zones(s: &State) -> Vec<Zone> {
     let Some(detail) = &s.seerr.detail else {
         return Vec::new();
     };
-    let mut zones = vec![
-        sidebar(s),
-        Zone {
-            keys: vec!["seerr-detail-back".into()],
-            columns: 1,
-            parent: Some(0),
-            parent_at: None,
-        },
-    ];
+    let mut zones = vec![Zone {
+        keys: vec!["seerr-detail-back".into()],
+        columns: 1,
+        parent: None,
+        parent_at: None,
+    }];
     let Some(details) = &detail.details else {
         return zones;
     };
@@ -1595,10 +1827,7 @@ fn seerr_detail_zones(s: &State) -> Vec<Zone> {
 }
 
 fn in_app_zones(s: &State) -> Vec<Zone> {
-    if !s.osd_visible {
-        return Vec::new();
-    }
-    // The interruption cards are the screen while they are up.
+    // The interruption cards are the screen while they are up, even if the OSD is hidden.
     if s.still_watching_open {
         return vec![Zone {
             keys: vec![
@@ -1620,6 +1849,9 @@ fn in_app_zones(s: &State) -> Vec<Zone> {
             parent: None,
             parent_at: None,
         }];
+    }
+    if !s.osd_visible {
+        return Vec::new();
     }
     // The queue is a grid of rows, each with reorder and remove buttons: four keys per row.
     if s.in_app_queue_open {
@@ -1647,11 +1879,7 @@ fn in_app_zones(s: &State) -> Vec<Zone> {
         && !s.player_gear_visible()
     {
         return vec![Zone {
-            keys: vec![
-                "in-app-next-play".into(),
-                "in-app-next-credits".into(),
-                "in-app-next-dismiss".into(),
-            ],
+            keys: vec!["in-app-next-play".into(), "in-app-next-credits".into()],
             columns: 0,
             parent: None,
             parent_at: None,
@@ -2025,9 +2253,9 @@ mod tests {
 
         state.route = Route::Remote;
         state.remote.sessions = crate::demo::sessions();
-        let down = step(&state, Some("remote-session-living-room"), TvAction::Down)
+        let down = step(&state, Some("remote-pause-living-room"), TvAction::Down)
             .expect("the next session");
-        assert_eq!(down, "remote-session-bedroom");
+        assert_eq!(down, "remote-play-bedroom");
     }
 
     #[test]
@@ -2104,8 +2332,8 @@ mod tests {
             Some("in-app-next-credits")
         );
         assert_eq!(
-            step(&state, Some("in-app-next-credits"), TvAction::Right).as_deref(),
-            Some("in-app-next-dismiss")
+            step(&state, Some("in-app-next-credits"), TvAction::Right),
+            None
         );
         assert_eq!(step(&state, Some("in-app-next-play"), TvAction::Down), None);
     }
@@ -2159,38 +2387,157 @@ mod tests {
         state.osd_visible = true;
         assert!(owns_screen(&state));
     }
-}
 
-#[test]
-fn the_connect_form_moves_between_its_fields() {
-    let mut state = State::from_config(crate::config::Config::fresh());
-    state.big_screen = true;
-    state.step = crate::state::Step::Idle;
-    assert!(owns_screen(&state), "the connect screen is router-owned");
-    state.big_screen = false;
-    assert!(
-        !owns_screen(&state),
-        "the desk layout keeps its own field keys"
-    );
-    state.big_screen = true;
-    assert_eq!(
-        step(&state, Some("server"), TvAction::Down).as_deref(),
-        Some("username")
-    );
-    assert_eq!(
-        step(&state, Some("username"), TvAction::Down).as_deref(),
-        Some("password")
-    );
-    assert_eq!(
-        step(&state, Some("password"), TvAction::Down).as_deref(),
-        Some("connect")
-    );
-    assert_eq!(
-        step(&state, Some("username"), TvAction::Up).as_deref(),
-        Some("server")
-    );
-    assert_eq!(
-        step(&state, Some("password"), TvAction::Up).as_deref(),
-        Some("username")
-    );
+    #[test]
+    fn the_connect_form_moves_between_its_fields() {
+        let mut state = State::from_config(crate::config::Config::fresh());
+        state.big_screen = true;
+        state.step = crate::state::Step::Idle;
+        assert!(owns_screen(&state), "the connect screen is router-owned");
+        state.big_screen = false;
+        assert!(
+            !owns_screen(&state),
+            "the desk layout keeps its own field keys"
+        );
+        state.big_screen = true;
+        assert_eq!(
+            step(&state, Some("server"), TvAction::Down).as_deref(),
+            Some("username")
+        );
+        assert_eq!(
+            step(&state, Some("username"), TvAction::Down).as_deref(),
+            Some("password")
+        );
+        assert_eq!(
+            step(&state, Some("password"), TvAction::Down).as_deref(),
+            Some("connect")
+        );
+        assert_eq!(
+            step(&state, Some("username"), TvAction::Up).as_deref(),
+            Some("server")
+        );
+        assert_eq!(
+            step(&state, Some("password"), TvAction::Up).as_deref(),
+            Some("username")
+        );
+    }
+
+    #[test]
+    fn partial_last_row_grid_down_clamps_to_last_item() {
+        let mut state = home();
+        let mut detail = crate::demo::movie_detail();
+        detail.item.kind = "BoxSet".into();
+        detail.collection = (0..7)
+            .map(|i| {
+                let mut item = detail.item.clone();
+                item.id = format!("col-{i}");
+                item.name = format!("Film {i}");
+                item.kind = "Movie".into();
+                item
+            })
+            .collect();
+        state.route = Route::Detail {
+            id: detail.item.id.clone(),
+        };
+        state.detail = Some(detail);
+        assert_eq!(
+            step(&state, Some("collection-col-4"), TvAction::Down).as_deref(),
+            Some("collection-col-6")
+        );
+    }
+
+    #[test]
+    fn sidebar_right_enters_search_person_seerr_and_downloads() {
+        for route in [
+            Route::Search { scope: None },
+            Route::Person {
+                id: "mara-ellison".into(),
+            },
+            Route::Seerr,
+            Route::Downloads,
+        ] {
+            let mut state = home();
+            if matches!(route, Route::Person { .. }) {
+                state.person = Some(crate::demo::person());
+            }
+            if matches!(route, Route::Downloads) {
+                *state.downloads.entries = crate::demo::downloads();
+            }
+            state.route = route.clone();
+            let next = step(&state, Some("nav-home"), TvAction::Right);
+            assert!(
+                next.as_deref().is_some_and(|k| !k.starts_with("nav-")),
+                "Right from sidebar on {route:?} should enter content, got {next:?}"
+            );
+        }
+        let mut seerr_detail = home();
+        seerr_detail.route = Route::SeerrDetail {
+            media_type: "tv".into(),
+            tmdb_id: 196_950,
+        };
+        seerr_detail.seerr.detail = Some(crate::state::SeerrDetailState {
+            media_type: "tv".into(),
+            tmdb_id: 196_950,
+            details: None,
+            selected_seasons: Default::default(),
+            loading: false,
+            error: None,
+            requesting: false,
+        });
+        assert!(!contains(&seerr_detail, "nav-home"));
+    }
+
+    #[test]
+    fn minimized_player_allows_route_navigation_and_back_does_not_stop_playback() {
+        let mut state = home();
+        state.route = Route::Downloads;
+        state.in_app = Some(crate::demo::in_app());
+        state.in_app_minimized = true;
+        assert!(contains(&state, "mini-player-play"));
+        assert!(contains(&state, "nav-home"));
+
+        let env = rune::Env {
+            system_dark: true,
+            scale: 1.0,
+        };
+        let mut rt = rune::Runtime::new(state, crate::view, (1280.0, 800.0), env);
+        rt.poll = Some(crate::poll);
+        rt.on_key = Some(crate::on_key);
+        rt.frame(0.0);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: Default::default(),
+        });
+        rt.frame(0.0);
+        assert!(
+            rt.state.in_app.is_some(),
+            "Escape while minimized must navigate back, not stop playback"
+        );
+        assert_eq!(rt.state.route, Route::Home);
+    }
+
+    #[test]
+    fn osk_shift_keeps_lowercase_key_so_focus_is_not_dropped() {
+        let mut state = home();
+        state.keyboard_enter_open("search-input");
+        state.keyboard.shift = true;
+        let env = rune::Env {
+            system_dark: true,
+            scale: 1.0,
+        };
+        let mut rt = rune::Runtime::new(state, crate::view, (1280.0, 800.0), env);
+        rt.poll = Some(crate::poll);
+        rt.on_key = Some(crate::on_key);
+        rt.frame(0.0);
+        assert!(rt.find("osk-a").is_some());
+        rt.update(|_, tx| tx.focus("osk-a", true));
+        rt.frame(0.0);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Enter,
+            mods: Default::default(),
+        });
+        rt.frame(0.0);
+        assert_eq!(rt.state.search.query.text, "A");
+        assert_eq!(rt.focused_key().as_deref(), Some("osk-a"));
+    }
 }

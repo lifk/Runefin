@@ -69,21 +69,29 @@ fn route_key(s: &State) -> String {
 }
 
 pub(super) fn page_transition(s: &State, base: El) -> El {
+    if cfg!(feature = "tizen") {
+        // Any `.transition(...)` on a full-screen page allocates an offscreen layer pass and
+        // draws both the leaving and entering screens simultaneously on Mali-G51.
+        return el()
+            .key(format!("page-{}", route_key(s)))
+            .w_full()
+            .h_full()
+            .instant_changes()
+            .child(base);
+    }
+    let dy = if s.nav_delta < 0 {
+        -6.0
+    } else if s.nav_delta > 0 {
+        8.0
+    } else {
+        0.0
+    };
     el().key(format!("page-{}", route_key(s)))
         .w_full()
         .h_full()
         .transition(
             rune::Transition::opacity()
-                .combined(rune::Transition::offset(
-                    0.0,
-                    if s.nav_delta < 0 {
-                        -6.0
-                    } else if s.nav_delta > 0 {
-                        8.0
-                    } else {
-                        0.0
-                    },
-                ))
+                .combined(rune::Transition::offset(0.0, dy))
                 .springs(theme::motion::PAGE),
         )
         .instant_changes()
@@ -214,11 +222,13 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
                         .padding(12.0)
                         .px(18.0)
                         .radius(12.0)
-                        .transition(
+                        .transition(if cfg!(feature = "tizen") {
+                            rune::Transition::offset(0.0, 12.0).springs(theme::motion::TOAST_PAIR)
+                        } else {
                             rune::Transition::offset(0.0, 12.0)
                                 .combined(rune::Transition::opacity())
-                                .springs(theme::motion::TOAST_PAIR),
-                        )
+                                .springs(theme::motion::TOAST_PAIR)
+                        })
                         .motion(theme::motion::TOAST)
                         .backdrop_blur(if cfg!(feature = "tizen") { 0.0 } else { 14.0 })
                         .fill(if cfg!(feature = "tizen") {
@@ -313,7 +323,7 @@ fn mini_player(s: &State) -> El {
                 .w(128.0)
                 .h(72.0)
                 .radius(8.0)
-                .clip_rounded(8.0)
+                .t_clip_rounded(8.0)
                 .fill(Color::BLACK)
                 .hover(t.hover)
                 .motion(crate::theme::motion::CONTROL)
@@ -545,7 +555,7 @@ fn shortcut_overlay(s: &State) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .scroll_edge_fade(12.0);
+        .t_scroll_edge_fade(12.0);
     for (keys, action) in rows {
         list = list.child(
             row()
@@ -1105,14 +1115,18 @@ pub(super) fn with_rail(s: &State, base: El) -> El {
     let t = theme::colors();
     let expanded = rail_expanded(s);
     let scrim = expanded.then(|| {
-        el().key("rail-scrim")
+        let mut s_el = el()
+            .key("rail-scrim")
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
             .fill(Color::BLACK.alpha(0.38))
             .motion(theme::motion::RAIL)
-            .transition(rune::Transition::opacity().springs(theme::motion::PAGE))
-            .no_focus_ring()
+            .no_focus_ring();
+        if !cfg!(feature = "tizen") {
+            s_el = s_el.transition(rune::Transition::opacity().springs(theme::motion::PAGE));
+        }
+        s_el
     });
     el().key("app-shell")
         .w_full()
@@ -1290,7 +1304,11 @@ fn rail_item(
         )
         .hover(t.hover)
         .motion(theme::motion::HOVER)
-        .scale(if focused { 1.05 } else { 1.0 })
+        .scale(if focused && !cfg!(feature = "tizen") {
+            1.05
+        } else {
+            1.0
+        })
         .focusable(true)
         .focus_visual(2.0)
         .press_scale(0.96)
@@ -1308,8 +1326,10 @@ fn rail_item(
                 t.text
             } else {
                 t.text_secondary
-            }))
-            .transition(rune::Transition::opacity().springs(theme::motion::SHEET_PAIR));
+            }));
+        if !cfg!(feature = "tizen") {
+            item = item.transition(rune::Transition::opacity().springs(theme::motion::SHEET_PAIR));
+        }
     } else {
         item = item.w(48.0).center();
     }
@@ -1435,25 +1455,36 @@ fn ambient(s: &State, t: &tok::Theme) -> El {
             .w_full()
             .h_full();
     };
+    let mut art_layer = el().absolute(0.0, 0.0).w_full().h_full().child(layers);
+    if !cfg!(feature = "tizen") {
+        art_layer = art_layer.opacity(0.30);
+    }
+    let scrim_stops = if cfg!(feature = "tizen") {
+        // On Tizen, skip the full-screen `.opacity(0.30)` FBO pass and dim the backdrop through
+        // the existing single-pass gradient scrim instead.
+        [
+            (0.0, t.bg.alpha(0.76)),
+            (0.48, t.bg.alpha(0.90)),
+            (1.0, t.bg),
+        ]
+    } else {
+        [
+            (0.0, t.bg.alpha(0.40)),
+            (0.48, t.bg.alpha(0.78)),
+            (1.0, t.bg),
+        ]
+    };
     el().key("home-ambient")
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
+        .child(art_layer)
         .child(
             el().absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
-                .opacity(0.30)
-                .child(layers),
+                .t_scrim(std::f32::consts::PI, scrim_stops),
         )
-        .child(el().absolute(0.0, 0.0).w_full().h_full().t_scrim(
-            std::f32::consts::PI,
-            [
-                (0.0, t.bg.alpha(0.40)),
-                (0.48, t.bg.alpha(0.78)),
-                (1.0, t.bg),
-            ],
-        ))
 }
 
 /// Optional compact hero: one film at a time, 180 points tall, with its backdrop and one
@@ -1510,13 +1541,13 @@ fn home_hero(s: &State, t: &tok::Theme) -> Option<El> {
         el().key("home-hero")
             .w_full()
             .h(height)
-            .child(
-                el().absolute(0.0, 0.0)
-                    .w_full()
-                    .h_full()
-                    .opacity(0.92)
-                    .child(image),
-            )
+            .child({
+                let mut hero_art = el().absolute(0.0, 0.0).w_full().h_full().child(image);
+                if !cfg!(feature = "tizen") {
+                    hero_art = hero_art.opacity(0.92);
+                }
+                hero_art
+            })
             .child(el().absolute(0.0, 0.0).w_full().h_full().t_scrim(
                 std::f32::consts::FRAC_PI_2,
                 [
@@ -1592,52 +1623,79 @@ fn home_hero(s: &State, t: &tok::Theme) -> Option<El> {
     )
 }
 
-/// One Home rail, in the order Home shows them. The list is what the virtual stack builds by
-/// index, so a rail below the viewport costs nothing until it is scrolled to.
-pub(crate) enum HomeRail<'a> {
-    Resume(&'a [Item]),
+/// Home's rail keys in order: the page's contract, without building the page.
+#[cfg(test)]
+pub(crate) fn home_rail_keys(s: &State) -> Vec<String> {
+    home_rail_plans(s)
+        .iter()
+        .map(|rail| rail.key().to_string())
+        .collect()
+}
+
+/// Owned rail descriptor built once per `view()` so `virtual_rows` does not rebuild `home_rails(s)`
+/// once per mounted row.
+enum HomeRailPlan {
+    Resume,
     Libraries,
+    OnNow,
     Poster {
         title: String,
         key: String,
-        items: &'a [Item],
+        source: HomeRailSource,
         library: Option<(String, String, Option<String>)>,
         shelf: Option<crate::state::HomeShelf>,
         wide: bool,
     },
-    OnNow,
 }
 
-impl HomeRail<'_> {
-    pub(crate) fn key(&self) -> &str {
+enum HomeRailSource {
+    Latest(usize),
+    NextUp,
+    Collections,
+}
+
+impl HomeRailPlan {
+    fn key(&self) -> &str {
         match self {
-            HomeRail::Resume(_) => "rail-continue-watching",
-            HomeRail::Libraries => "rail-libraries",
-            HomeRail::Poster { key, .. } => key,
-            HomeRail::OnNow => "rail-on-now",
+            Self::Resume => "rail-continue-watching",
+            Self::Libraries => "rail-libraries",
+            Self::OnNow => "rail-on-now",
+            Self::Poster { key, .. } => key.as_str(),
+        }
+    }
+
+    fn items<'a>(&self, s: &'a State) -> &'a [Item] {
+        match self {
+            Self::Resume => &s.home_data.resume,
+            Self::Libraries => &[],
+            Self::OnNow => &s.home_data.on_now,
+            Self::Poster { source, .. } => match source {
+                HomeRailSource::Latest(idx) => s
+                    .home_data
+                    .latest
+                    .get(*idx)
+                    .map_or(&[][..], |r| r.items.as_slice()),
+                HomeRailSource::NextUp => &s.home_data.next_up,
+                HomeRailSource::Collections => &s.home_data.collections,
+            },
         }
     }
 }
 
-/// Home's rails, in reading order: Continue Watching, Next up, Coming up, On now, every
-/// library's Recently added, Recently Played, Collections. A rail with nothing visible (every
-/// item hidden) is left out, which is also what keeps its TV zone empty.
-pub(crate) fn home_rails(s: &State) -> Vec<HomeRail<'_>> {
+fn home_rail_plans(s: &State) -> Vec<HomeRailPlan> {
     let visible = |items: &[Item]| items.iter().any(|item| !s.is_home_hidden(&item.id));
-    let mut rails = Vec::new();
+    let mut plans = Vec::new();
     if visible(&s.home_data.resume) {
-        rails.push(HomeRail::Resume(&s.home_data.resume));
+        plans.push(HomeRailPlan::Resume);
     }
     if !s.home_data.libraries.is_empty() {
-        rails.push(HomeRail::Libraries);
+        plans.push(HomeRailPlan::Libraries);
     }
-    for (index, recent) in s
-        .home_data
-        .latest
-        .iter()
-        .filter(|rail| rail.items.iter().any(|item| !s.is_home_hidden(&item.id)))
-        .enumerate()
-    {
+    let mut latest_visible_idx = 0usize;
+    for (raw_idx, recent) in s.home_data.latest.iter().enumerate() {
+        if !recent.items.iter().any(|item| !s.is_home_hidden(&item.id)) {
+            continue;
+        }
         let library = s
             .home_data
             .libraries
@@ -1650,14 +1708,14 @@ pub(crate) fn home_rails(s: &State) -> Vec<HomeRail<'_>> {
                     library.collection_type.clone(),
                 )
             });
-        rails.push(HomeRail::Poster {
+        plans.push(HomeRailPlan::Poster {
             title: if recent.library_id.is_empty() {
                 "Recently added".to_string()
             } else {
                 format!("Recently added in {}", recent.library)
             },
-            key: format!("rail-recent-{index}"),
-            items: &recent.items,
+            key: format!("rail-recent-{latest_visible_idx}"),
+            source: HomeRailSource::Latest(raw_idx),
             library,
             shelf: if recent.library_id.is_empty() {
                 Some(crate::state::HomeShelf::RecentlyAdded)
@@ -1666,19 +1724,20 @@ pub(crate) fn home_rails(s: &State) -> Vec<HomeRail<'_>> {
             },
             wide: true,
         });
+        latest_visible_idx += 1;
     }
     if visible(&s.home_data.next_up) {
-        rails.push(HomeRail::Poster {
+        plans.push(HomeRailPlan::Poster {
             title: "Next up".to_string(),
             key: "rail-next-up".to_string(),
-            items: &s.home_data.next_up,
+            source: HomeRailSource::NextUp,
             library: None,
             shelf: Some(crate::state::HomeShelf::NextUp),
             wide: false,
         });
     }
     if visible(&s.home_data.on_now) {
-        rails.push(HomeRail::OnNow);
+        plans.push(HomeRailPlan::OnNow);
     }
     if !s.home_data.collections.is_empty() {
         let collections_library = s
@@ -1693,39 +1752,25 @@ pub(crate) fn home_rails(s: &State) -> Vec<HomeRail<'_>> {
                     library.collection_type.clone(),
                 )
             });
-        rails.push(HomeRail::Poster {
+        plans.push(HomeRailPlan::Poster {
             title: "Collections".to_string(),
             key: "rail-collections".to_string(),
-            items: &s.home_data.collections,
+            source: HomeRailSource::Collections,
             library: collections_library,
             shelf: None,
             wide: true,
         });
     }
-    rails
+    plans
 }
 
-/// Home's rail keys in order: the page's contract, without building the page.
-#[cfg(test)]
-pub(crate) fn home_rail_keys(s: &State) -> Vec<String> {
-    home_rails(s)
-        .iter()
-        .map(|rail| rail.key().to_string())
-        .collect()
-}
-
-/// One rail's element, by index in [`home_rails`].
-fn home_rail(s: &State, index: usize, t: &tok::Theme) -> El {
-    let rails = home_rails(s);
-    let Some(descriptor) = rails.get(index) else {
-        return col().key(format!("home-rail-{index}"));
-    };
-    match descriptor {
-        HomeRail::Resume(items) => wide_rail(
+fn home_rail_from_plan(s: &State, plan: &HomeRailPlan, t: &tok::Theme) -> El {
+    match plan {
+        HomeRailPlan::Resume => wide_rail(
             WideRail {
                 title: "Continue watching",
                 key: "rail-continue-watching",
-                items,
+                items: &s.home_data.resume,
                 library: None,
                 shelf: Some(crate::state::HomeShelf::ContinueWatching),
                 show_progress: true,
@@ -1733,16 +1778,17 @@ fn home_rail(s: &State, index: usize, t: &tok::Theme) -> El {
             s,
             t,
         ),
-        HomeRail::Libraries => library_strip(s, t),
-        HomeRail::OnNow => on_now_rail(s, t),
-        HomeRail::Poster {
+        HomeRailPlan::Libraries => library_strip(s, t),
+        HomeRailPlan::OnNow => on_now_rail(s, t),
+        HomeRailPlan::Poster {
             title,
             key,
-            items,
             library,
             shelf,
             wide,
+            ..
         } => {
+            let items = plan.items(s);
             if *wide {
                 wide_rail(
                     WideRail {
@@ -1768,11 +1814,9 @@ fn home_rail(s: &State, index: usize, t: &tok::Theme) -> El {
 const HOME_RAIL_ESTIMATE_H: f32 = 386.0;
 
 fn rails(s: &State, t: &tok::Theme) -> El {
-    let keys: Vec<String> = home_rails(s)
-        .iter()
-        .map(|rail| rail.key().to_string())
-        .collect();
-    let count = keys.len();
+    let plans = home_rail_plans(s);
+    let keys: Vec<String> = plans.iter().map(|rail| rail.key().to_string()).collect();
+    let count = plans.len();
     let theme = *t;
     // Only the rails in the mounted window are built: Home used to lay out every rail and
     // every card on it, three screenfuls below the fold included. Rune keeps a measured height
@@ -1798,7 +1842,15 @@ fn rails(s: &State, t: &tok::Theme) -> El {
                     .unwrap_or_else(|| format!("home-rail-{i}"))
                     .into()
             },
-            move |s: &State, i| home_rail(s, i, &theme).pb(theme::RAIL_GAP),
+            move |s: &State, i| {
+                plans
+                    .get(i)
+                    .map_or_else(
+                        || col().key(format!("home-rail-{i}")),
+                        |plan| home_rail_from_plan(s, plan, &theme),
+                    )
+                    .pb(theme::RAIL_GAP)
+            },
         )
 }
 
@@ -1856,7 +1908,7 @@ fn rail(
         );
     }
     col().key(key).w_full().gap(12.0).child(header).child(
-        el().w_full().scroll_x().scroll_edge_fade(28.0).child(
+        el().w_full().scroll_x().t_scroll_edge_fade(28.0).child(
             row()
                 .px(6.0)
                 .py(6.0)
@@ -1941,7 +1993,7 @@ fn on_now_rail(s: &State, t: &tok::Theme) -> El {
             el().w_full()
                 .min_w(0.0)
                 .scroll_x()
-                .scroll_edge_fade(28.0)
+                .t_scroll_edge_fade(28.0)
                 .child(rail),
         )
 }
@@ -1953,8 +2005,20 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
         .resume_image_key(item)
         .or_else(|| s.image_key(item))
         .as_deref()
-        .and_then(|key| poster_layers(s, key, SurfaceFit::Fill))
-        .unwrap_or_else(|| placeholder(item, t));
+        .and_then(|key| {
+            if cfg!(feature = "tizen") {
+                poster_layers_radius(s, key, SurfaceFit::Fill, Some(10.0))
+            } else {
+                poster_layers(s, key, SurfaceFit::Fill)
+            }
+        })
+        .unwrap_or_else(|| {
+            if cfg!(feature = "tizen") {
+                placeholder(item, t).radius(10.0)
+            } else {
+                placeholder(item, t)
+            }
+        });
     let title = item
         .series_name
         .as_deref()
@@ -1971,7 +2035,7 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
     };
     let watched = crate::home::progress(item);
     let focused = s.focused_key.as_deref() == Some(focus_key.as_str());
-    let open_item = item.clone();
+    let item_id = item.id.clone();
     let match_id = format!("poster-{focus_key}");
     let card_key = focus_key.clone();
     let mut card = el()
@@ -1981,35 +2045,47 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
         .help(title.clone())
         .w(RESUME_W)
         .h(RESUME_H)
-        .radius(10.0)
-        .clip_rounded(10.0)
-        .fill(t.card)
-        .inset_edge()
-        .outline(1.0, 0.0, t.card_border)
-        .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.25))
-        .t_shadow(6.0, 18.0, t.shadow_soft)
-        .scale(if focused && !s.big_screen { 1.05 } else { 1.0 })
-        .motion(theme::motion::HOVER)
-        .matched(format!("poster-{focus_key}"))
-        .matched_motion(theme::motion::DETAIL)
-        .animated_changes()
-        .hover(t.hover)
-        .motion(theme::motion::CONTROL)
+        .radius(10.0);
+    if !cfg!(feature = "tizen") {
+        card = card
+            .clip_rounded(10.0)
+            .fill(t.card)
+            .inset_edge()
+            .outline(1.0, 0.0, t.card_border)
+            .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.25))
+            .t_shadow(6.0, 18.0, t.shadow_soft)
+            .scale(if focused && !s.big_screen { 1.05 } else { 1.0 })
+            .motion(theme::motion::HOVER)
+            .matched(format!("poster-{focus_key}"))
+            .matched_motion(theme::motion::DETAIL)
+            .animated_changes()
+            .hover(t.hover)
+            .motion(theme::motion::CONTROL);
+    }
+    card = card
         .focusable(true)
         // One ring outside the card, as the mockup's `box-shadow: 0 0 0 2px`.
         .no_focus_ring()
         .press_scale(0.98)
         .cursor(rune::Cursor::Pointer)
-        .on_press(move |s: &mut State| s.open_detail_from_card(open_item.clone(), match_id.clone()))
+        .on_press(move |s: &mut State| {
+            s.open_detail_from_card_id(item_id.clone(), match_id.clone())
+        })
         .child(image)
-        .child(el().absolute(0.0, 0.0).w_full().h_full().t_soft_scrim(
-            std::f32::consts::PI,
-            [
-                (0.30, Color::TRANSPARENT),
-                (0.72, Color::BLACK.alpha(0.45)),
-                (1.0, Color::BLACK.alpha(0.88)),
-            ],
-        ))
+        .child(
+            el().absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .radius(10.0)
+                .t_soft_scrim(
+                    std::f32::consts::PI,
+                    [
+                        (0.30, Color::TRANSPARENT),
+                        (0.72, Color::BLACK.alpha(0.45)),
+                        (1.0, Color::BLACK.alpha(0.88)),
+                    ],
+                ),
+        )
         .child(
             col()
                 .absolute(10.0, RESUME_H - 44.0)
@@ -2033,9 +2109,6 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
             el().absolute(0.0, RESUME_H - 3.5)
                 .child(theme::progress_bar(RESUME_W, 3.5, watched)),
         );
-    }
-    if cfg!(feature = "tizen") && focused {
-        card = card.child(tv_focus_edge(10.0));
     }
     report_focused_rect(card, s, &card_key)
 }
@@ -2116,7 +2189,7 @@ fn wide_rail(rail: WideRail<'_>, s: &State, t: &tok::Theme) -> El {
             el().w_full()
                 .min_w(0.0)
                 .scroll_x()
-                .scroll_edge_fade(28.0)
+                .t_scroll_edge_fade(28.0)
                 .child(
                     row().gap(12.0).focus_group().children(
                         items
@@ -2248,7 +2321,11 @@ pub(super) fn card_menu(s: &State) -> El {
     }
     let mut panel = col()
         .key("card-menu")
-        .transition(rune::Transition::offset(0.0, 8.0).combined(rune::Transition::opacity()))
+        .transition(if cfg!(feature = "tizen") {
+            rune::Transition::offset(0.0, 8.0)
+        } else {
+            rune::Transition::offset(0.0, 8.0).combined(rune::Transition::opacity())
+        })
         .w(theme::dialog::MENU)
         .padding(6.0)
         .gap(2.0)
@@ -2764,9 +2841,6 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
             );
     } else {
         poster_box = poster_box.child(poster);
-        if focused {
-            poster_box = poster_box.child(tv_focus_edge(10.0));
-        }
     }
     if !cfg!(feature = "tizen") {
         poster_box = poster_box.child(
@@ -2778,9 +2852,7 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
                 .group_opacity(0.0, 1.0),
         );
     }
-    if !cfg!(feature = "tizen") {
-        poster_box = report_focused_rect(poster_box, s, &focus_key);
-    }
+    poster_box = report_focused_rect(poster_box, s, &focus_key);
     // The silent hover preview: a trickplay frame from the item, drawn over its poster once
     // the pointer has rested. It is opt-in and has no audio track at all.
     if s.hover_preview_enabled
@@ -2826,15 +2898,17 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
                     ),
             );
     }
-    let hover_id = item.id.clone();
-    poster_box = poster_box.on_hover_change(move |s: &mut State, inside, tx: &mut rune::Tx| {
-        if inside {
-            s.start_hover_preview(hover_id.clone());
-        } else {
-            s.stop_hover_preview();
-        }
-        tx.settle();
-    });
+    if !cfg!(feature = "tizen") {
+        let hover_id = item.id.clone();
+        poster_box = poster_box.on_hover_change(move |s: &mut State, inside, tx: &mut rune::Tx| {
+            if inside {
+                s.start_hover_preview(hover_id.clone());
+            } else {
+                s.stop_hover_preview();
+            }
+            tx.settle();
+        });
+    }
     // A play button over the poster, on hover: the fastest path from a card to the film.
     // Containers (a Series) have no stream of their own, so they keep the plain card.
     if crate::state::is_playable(item) && !s.big_screen {
@@ -3138,21 +3212,24 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
     if !cfg!(feature = "tizen") {
         cell = cell.motion(crate::theme::motion::CONTROL);
     }
-    cell.label(title.to_string())
+    cell = cell
+        .label(title.to_string())
         .cursor(rune::Cursor::Pointer)
         .on_press({
-            let item = item.clone();
+            let item_id = item.id.clone();
             let match_id = match_id.clone();
-            move |s: &mut State| s.open_detail_from_card(item.clone(), match_id.clone())
-        })
-        .on_secondary_press({
+            move |s: &mut State| s.open_detail_from_card_id(item_id.clone(), match_id.clone())
+        });
+    if !cfg!(feature = "tizen") {
+        cell = cell.on_secondary_press({
             let item = item.clone();
             let focus_key = focus_key.clone();
             move |s: &mut State, press: rune::PointerPress, _tx: &mut rune::Tx| {
                 s.open_card_menu_at(item.clone(), press.x, press.y, Some(focus_key.clone()));
             }
-        })
-        .child(poster_box)
+        });
+    }
+    cell.child(poster_box)
         .child(if cfg!(feature = "tizen") {
             // On the TV the single-line title keeps the card's text layout in the background
             // prefetch path; a wrapped paragraph shapes synchronously on the first rail paint.
@@ -3195,9 +3272,13 @@ pub(super) fn poster_layers_radius(
         if let Some(radius) = radius {
             art = art.radius(radius);
         }
-        art.pixels_fit(img, fit)
-            .opacity(s.image_alpha(key))
-            .opacity_motion(crate::theme::motion::CONTROL)
+        let art = art.pixels_fit(img, fit);
+        if cfg!(feature = "tizen") {
+            art
+        } else {
+            art.opacity(s.image_alpha(key))
+                .opacity_motion(crate::theme::motion::CONTROL)
+        }
     };
     // A fitted image is a logo with transparency: a blurred wash behind it would show through
     // the transparent parts as a smudge. Only opaque art gets the wash.
