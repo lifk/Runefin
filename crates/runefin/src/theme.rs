@@ -495,8 +495,12 @@ impl TvPaint for El {
         if cfg!(feature = "tizen") {
             let stops = stops.as_ref();
             if stops.len() >= 2 {
-                return self
-                    .pixels_fit(cached_gradient_pixels(angle, stops), rune::SurfaceFit::Fill);
+                // Stretch (not Fill/cover!): a 1x64 or 64x1 gradient texture must span the
+                // full element along its gradient axis without aspect-ratio cropping.
+                return self.pixels_fit(
+                    cached_gradient_pixels(angle, stops),
+                    rune::SurfaceFit::Stretch,
+                );
             }
             if let Some((_, strongest)) = stops.iter().max_by(|a, b| a.1.a.total_cmp(&b.1.a)) {
                 let mut flat = *strongest;

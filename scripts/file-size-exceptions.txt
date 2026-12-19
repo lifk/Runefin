@@ -3,7 +3,7 @@
 crates/jellyfin-api/src/client.rs 1826
 crates/runefin/src/demo.rs 2111
 crates/runefin/src/lib.rs 10360
-crates/runefin/src/screens/detail.rs 2772
+crates/runefin/src/screens/detail.rs 2784
 crates/runefin/src/screens/in_app.rs 3529
 crates/runefin/src/screens/library.rs 1758
 crates/runefin/src/screens.rs 3484
@@ -12,4 +12,4 @@ crates/runefin/src/screens/settings.rs 1955
 crates/runefin/src/state/in_app_state.rs 4093
 crates/runefin/src/state.rs 5815
 crates/runefin/src/state/seerr_state.rs 1739
-crates/runefin/src/tv_focus.rs 2543
+crates/runefin/src/tv_focus.rs 2545

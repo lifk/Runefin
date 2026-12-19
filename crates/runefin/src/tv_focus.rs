@@ -1011,7 +1011,9 @@ fn detail_zones(s: &State) -> Vec<Zone> {
         if !s.detail_theme_videos.is_empty() {
             actions.push("detail-theme-video".into());
         }
-        if !detail.local_trailers.is_empty() || !detail.item.remote_trailers.is_empty() {
+        if !detail.local_trailers.is_empty()
+            || (!cfg!(feature = "tizen") && !detail.item.remote_trailers.is_empty())
+        {
             actions.push("detail-trailer".into());
         }
         if detail.item.kind == "Series"

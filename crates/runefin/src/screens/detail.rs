@@ -64,12 +64,21 @@ pub(super) fn detail_screen(s: &State, detail: &DetailState) -> El {
         .child(backdrop(s, detail, &t, hero_h))
         .child(el().absolute(0.0, 0.0).w_full().h(hero_h).t_scrim(
             std::f32::consts::FRAC_PI_2,
-            [
-                (0.0, t.bg.alpha(0.82)),
-                (0.35, t.bg.alpha(0.44)),
-                (0.65, t.bg.alpha(0.08)),
-                (1.0, Color::TRANSPARENT),
-            ],
+            if cfg!(feature = "tizen") {
+                [
+                    (0.0, t.bg.alpha(0.92)),
+                    (0.38, t.bg.alpha(0.68)),
+                    (0.72, t.bg.alpha(0.24)),
+                    (1.0, Color::TRANSPARENT),
+                ]
+            } else {
+                [
+                    (0.0, t.bg.alpha(0.82)),
+                    (0.35, t.bg.alpha(0.44)),
+                    (0.65, t.bg.alpha(0.08)),
+                    (1.0, Color::TRANSPARENT),
+                ]
+            },
         ))
         .child(
             el().absolute(0.0, (hero_h - 220.0).max(0.0))
@@ -1205,7 +1214,8 @@ fn hero(s: &State, detail: &DetailState, t: &tok::Theme) -> El {
                             .on_press(|s: &mut State| s.toggle_theme_video()),
                     );
                 }
-                if !detail.local_trailers.is_empty() || !detail.item.remote_trailers.is_empty()
+                if !detail.local_trailers.is_empty()
+                    || (!cfg!(feature = "tizen") && !detail.item.remote_trailers.is_empty())
                 {
                     actions = actions.child(
                         el().key("detail-trailer")
@@ -1614,26 +1624,28 @@ fn ratings(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
         ));
         any = true;
     }
-    for (provider, label, host, rgb, key) in [
-        (
-            "Tmdb",
-            "TMDb",
-            "https://www.themoviedb.org/movie/",
-            [1, 180, 228],
-            "detail-tmdb-link",
-        ),
-        (
-            "Tvdb",
-            "TVDB",
-            "https://thetvdb.com/?id=",
-            [40, 160, 120],
-            "detail-tvdb-link",
-        ),
-    ] {
-        if let Some(id) = item.provider_ids.get(provider) {
-            let id = id.clone();
-            row = row.child(provider_link(label, host, key, rgb, t, id));
-            any = true;
+    if !cfg!(feature = "tizen") {
+        for (provider, label, host, rgb, key) in [
+            (
+                "Tmdb",
+                "TMDb",
+                "https://www.themoviedb.org/movie/",
+                [1, 180, 228],
+                "detail-tmdb-link",
+            ),
+            (
+                "Tvdb",
+                "TVDB",
+                "https://thetvdb.com/?id=",
+                [40, 160, 120],
+                "detail-tvdb-link",
+            ),
+        ] {
+            if let Some(id) = item.provider_ids.get(provider) {
+                let id = id.clone();
+                row = row.child(provider_link(label, host, key, rgb, t, id));
+                any = true;
+            }
         }
     }
     any.then_some(row)
@@ -2138,7 +2150,7 @@ fn season_chips(detail: &DetailState, t: &tok::Theme) -> El {
         );
     }
     chips.child(
-        text(format!("{} seasons", detail.seasons.len()))
+        text(super::count_label(detail.seasons.len(), "season"))
             .key("detail-seasons-count")
             .font(type_::caption())
             .color(t.text_secondary),
