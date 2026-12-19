@@ -2110,6 +2110,9 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
                 .child(theme::progress_bar(RESUME_W, 3.5, watched)),
         );
     }
+    if cfg!(feature = "tizen") && focused {
+        card = card.child(tv_focus_edge(10.0));
+    }
     report_focused_rect(card, s, &card_key)
 }
 
@@ -2749,7 +2752,7 @@ fn menu_row_inner(
 /// reason. Attaching the handler only while the card holds focus makes gaining focus a first draw
 /// again; a card that isn't focused drops the handler, so its next report is its next focus.
 fn report_focused_rect(el: El, s: &State, key: &str) -> El {
-    if s.focused_key.as_deref() != Some(key) {
+    if cfg!(feature = "tizen") || s.focused_key.as_deref() != Some(key) {
         return el;
     }
     let key = key.to_string();
@@ -2851,6 +2854,9 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
                 .outline(2.0, -1.0, rune::Color::WHITE.alpha(0.62))
                 .group_opacity(0.0, 1.0),
         );
+    }
+    if cfg!(feature = "tizen") && focused {
+        poster_box = poster_box.child(tv_focus_edge(10.0));
     }
     poster_box = report_focused_rect(poster_box, s, &focus_key);
     // The silent hover preview: a trickplay frame from the item, drawn over its poster once

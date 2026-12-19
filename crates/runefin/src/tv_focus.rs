@@ -395,11 +395,12 @@ fn hub_zones(s: &State) -> Vec<Zone> {
             parent_at: None,
         });
     }
-    let mut tools = vec![
-        "hub-tool-downloads".to_string(),
-        "hub-tool-remote".to_string(),
-        "hub-tool-home-rails".to_string(),
-    ];
+    let mut tools = Vec::new();
+    if !cfg!(feature = "tizen") {
+        tools.push("hub-tool-downloads".to_string());
+    }
+    tools.push("hub-tool-remote".to_string());
+    tools.push("hub-tool-home-rails".to_string());
     if s.big_screen {
         tools.push("hub-tool-controls".into());
     }

@@ -151,14 +151,16 @@ pub(super) fn libraries_screen(s: &State) -> El {
     }
     body = body.child(section("Tools", t));
     let mut tools = row().key("hub-tools").w_full().flex_wrap().gap(10.0);
-    tools = tools
-        .child(action(
+    if !cfg!(feature = "tizen") {
+        tools = tools.child(action(
             "Downloads",
             "hub-tool-downloads",
             &theme::icon::DOWNLOAD,
             &t,
             |s| s.open_downloads(),
-        ))
+        ));
+    }
+    tools = tools
         .child(action(
             "Remote",
             "hub-tool-remote",
@@ -274,11 +276,13 @@ fn tile(
         tile = tile.clip_rounded(10.0);
     }
     tile.children(art.map(|image| {
-        let mut art_box = el()
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h(height - footer_h)
-            .child(image);
+        let mut art_box = el().absolute(0.0, 0.0).w_full().h(height - footer_h).child(
+            if cfg!(feature = "tizen") {
+                image.radius(10.0)
+            } else {
+                image
+            },
+        );
         if !cfg!(feature = "tizen") {
             art_box = art_box.opacity(0.84);
         }
@@ -304,6 +308,7 @@ fn tile(
     .focus_visual(2.0)
     .press_scale(0.98)
     .cursor(rune::Cursor::Pointer)
+    .children((cfg!(feature = "tizen") && focused).then(|| super::tv_focus_edge(10.0)))
     .child(
         el().absolute(12.0, 10.0)
             .w(badge_size)

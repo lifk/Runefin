@@ -124,8 +124,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     // hook a focused card never reaches the router: Rune would have already wrapped the rail.
     let screen = screens::view(s, cx);
     // The halo is a sibling of the whole screen, at the focused poster's window rect: the rail's
-    // scroll viewport clips its own children, never this overlay.
-    let screen = if let Some(rect) = s.focused_card_rect {
+    // scroll viewport clips its own children, never this overlay. On Tizen, cards draw their own
+    // in-card `tv_focus_edge` so focus rings stay pixel-locked during vertical/horizontal scrolls
+    // and never linger over non-card controls.
+    let screen = if !cfg!(feature = "tizen")
+        && let Some(rect) = s.focused_card_rect
+    {
         screen.child(crate::theme::focus_glow(rect))
     } else {
         screen
