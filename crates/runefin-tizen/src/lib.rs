@@ -487,7 +487,17 @@ pub extern "C" fn runefin_tizen_video_rect(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn runefin_tizen_pause() {
-    with_host(|host| host.host.detach_surface());
+    with_host(|host| {
+        // Pause active AVPlay playback and report progress before Tizen suspends the main loop
+        // (e.g., when switching TV inputs or pressing the Samsung Home button).
+        let state = &mut host.host.runtime_mut().state;
+        if state.in_app.as_ref().is_some_and(|session| !session.paused) {
+            state.toggle_in_app_pause();
+        }
+        player::drain_main();
+        player::hide_display();
+        host.host.detach_surface();
+    });
 }
 
 #[unsafe(no_mangle)]

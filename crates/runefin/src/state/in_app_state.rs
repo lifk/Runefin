@@ -1969,15 +1969,22 @@ impl State {
         let buffering_changed = buffering != session.buffering;
         let was_next_up = self.next_up_eligible();
         let was_segment = self.offered_in_app_segment().is_some();
-        let show_position = self.osd_visible
-            || self.in_app_minimized
-            || self.in_app_subtitles.selected.is_some()
-            || self.in_app_subtitles.image.is_some()
-            || was_next_up
-            || was_segment;
+        let show_position = self.osd_visible || self.in_app_minimized || was_next_up || was_segment;
+        let subtitle_changed = position != session.position_ms
+            && (self.in_app_subtitles.image.is_some()
+                || (self.in_app_subtitles.selected.is_some()
+                    && !self.in_app_subtitles.cues.is_empty()
+                    && crate::subtitles::cues_at(
+                        &self.in_app_subtitles.cues,
+                        session.position_ms - self.in_app_subtitles.delay_ms,
+                    ) != crate::subtitles::cues_at(
+                        &self.in_app_subtitles.cues,
+                        position - self.in_app_subtitles.delay_ms,
+                    )));
         let mut changed = changed
             || buffering_changed
             || (show_position && position != session.position_ms)
+            || subtitle_changed
             || duration != session.duration_ms
             || paused_changed;
         let error = session.player.error();
@@ -2449,10 +2456,10 @@ impl State {
 
     pub fn seek_in_app(&mut self, delta_ms: i64) {
         self.show_in_app_osd();
-        let target = self
-            .in_app
-            .as_ref()
-            .map_or(0, |session| (session.position_ms + delta_ms).max(0));
+        let target = self.in_app.as_ref().map_or(0, |session| {
+            let next = (session.position_ms + delta_ms).max(0);
+            session.duration_ms.map_or(next, |dur| next.min(dur))
+        });
         #[cfg(target_arch = "wasm32")]
         if self.restart_transcode_for_seek(target) {
             return;
