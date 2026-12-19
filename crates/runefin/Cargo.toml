@@ -70,7 +70,7 @@ tokio = { version = "1", optional = true, features = ["rt", "net", "time"] }
 gilrs = { version = "0.11.2", optional = true }
 # A Steam "Exit game" (and Ctrl+C in a terminal) sends SIGTERM/SIGINT, which would bypass every
 # save and playback-stop path. signal-hook turns both into the app's own quit; see design.md §7.
-signal-hook = { version = "0.3", optional = true }
+signal-hook = { version = "0.4", optional = true }
 # JPEG is Jellyfin's poster/backdrop/avatar format; without Rune's jpeg feature every image
 # resolves as a decode error and only the 27x17 blur placeholder is drawn.
 rune = { git = "https://github.com/lifk/rune", rev = "b81dcab121caf9adcac62bccc5574069273ea5e2", default-features = false, features = ["embedded-fonts", "svg", "svg-raster", "png", "jpeg", "media", "desktop-shell", "uber-shaders", "layer-effects", "partial-damage", "retained-paint", "animated", "text-edit", "virtual-list"] }
