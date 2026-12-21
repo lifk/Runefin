@@ -105,9 +105,13 @@ pub fn step(s: &State, focused: Option<&str>, action: TvAction) -> Option<String
     };
     let col = idx % cols;
     let row = idx / cols;
-    // A rail's "See all" sits on the header line above its cards, not at the end of the row.
-    // Treated as a rail key, Left jumped to the far-right card and Right did nothing.
     let rail_all = is_rail_all(focused);
+    let has_rail_all = zone.keys.last().is_some_and(|key| is_rail_all(key));
+    let last_card_idx = if has_rail_all {
+        zone.keys.len().saturating_sub(2)
+    } else {
+        zone.keys.len().saturating_sub(1)
+    };
     match action {
         TvAction::Left if !rail_all && col > 0 => Some(zone.keys[idx - 1].clone()),
         TvAction::Left => parent_key(s, &zones, sidebar, zi, idx),
@@ -117,22 +121,22 @@ pub fn step(s: &State, focused: Option<&str>, action: TvAction) -> Option<String
         TvAction::Down if focused.starts_with("settings-nav-") && idx + 1 >= zone.keys.len() => {
             None
         }
-        TvAction::Down if rail_all => zone.keys.iter().find(|key| !is_rail_all(key)).cloned(),
-        // The card before a rail's See all does not slide onto it: that key is above the row.
+        // Down from a rail's "See all" header drops back to the rightmost card beneath it.
+        TvAction::Down if rail_all => zone.keys.get(last_card_idx).cloned(),
+        // Horizontal navigation within a rail or grid row; do not slide Right onto a header
+        // "See all" button (it sits above the right end of the rail, not to the right of offscreen
+        // cards).
         TvAction::Right
-            if col + 1 < cols && idx + 1 < zone.keys.len() && !is_rail_all(&zone.keys[idx + 1]) =>
+            if !rail_all
+                && col + 1 < cols
+                && idx + 1 < zone.keys.len()
+                && !is_rail_all(&zone.keys[idx + 1]) =>
         {
             Some(zone.keys[idx + 1].clone())
         }
         // The sidebar's Right enters the content it belongs to.
         TvAction::Right if sidebar && zi == 0 => {
             zones.get(1).and_then(|zone| zone.keys.first()).cloned()
-        }
-        TvAction::Right if rail_all => None,
-        // A rail's header row is above its cards: Up from any card reaches its See all, then
-        // Up again leaves the rail. Without this the header was reachable by no key at all.
-        TvAction::Up if !rail_all && zone.keys.last().is_some_and(|key| is_rail_all(key)) => {
-            zone.keys.last().cloned()
         }
         // Right from the section list enters that section's first control, not the top of the
         // whole pane.
@@ -142,19 +146,60 @@ pub fn step(s: &State, focused: Option<&str>, action: TvAction) -> Option<String
             .find(|zone| zone.parent == Some(zi) && zone.parent_at == Some(idx))
             .and_then(|zone| zone.keys.first().cloned()),
         TvAction::Right => None,
-        TvAction::Up if row > 0 => Some(zone.keys[idx - cols].clone()),
-        TvAction::Up => adjacent(&zones, sidebar, zi, idx, -1),
+        // A rail's "See all" sits on the header line at the far right. Only Up from the
+        // rightmost card (never from column 0 / left-side browsing!) steps onto it; every other
+        // card moves straight Up to the lane above so vertical browsing never drifts right.
+        TvAction::Up if !rail_all && has_rail_all && idx == last_card_idx && col > 0 => {
+            zone.keys.last().cloned()
+        }
+        TvAction::Up if row > 0 => {
+            let desired = s.nav_col.unwrap_or(col).min(cols.saturating_sub(1));
+            Some(zone.keys[(row - 1) * cols + desired].clone())
+        }
+        TvAction::Up => adjacent(s, &zones, sidebar, zi, idx, -1),
         TvAction::Down
             if {
                 let last_row = zone.keys.len().saturating_sub(1) / cols;
                 row < last_row
             } =>
         {
-            let next = (idx + cols).min(zone.keys.len() - 1);
+            let desired = s.nav_col.unwrap_or(col).min(cols.saturating_sub(1));
+            let next = ((row + 1) * cols + desired).min(zone.keys.len() - 1);
             Some(zone.keys[next].clone())
         }
-        TvAction::Down => adjacent(&zones, sidebar, zi, idx, 1),
+        TvAction::Down => adjacent(s, &zones, sidebar, zi, idx, 1),
         _ => None,
+    }
+}
+
+/// The horizontal column index of `key` within its zone, or `None` for the sidebar / unknown keys.
+pub fn column_of(s: &State, key: &str) -> Option<usize> {
+    let (zones, sidebar) = zones(s);
+    let kept: Vec<Zone> = zones
+        .into_iter()
+        .filter(|zone| !zone.keys.is_empty())
+        .collect();
+    let (zi, idx) = kept.iter().enumerate().find_map(|(zi, zone)| {
+        zone.keys
+            .iter()
+            .position(|candidate| candidate == key)
+            .map(|idx| (zi, idx))
+    })?;
+    if sidebar && zi == 0 {
+        return None;
+    }
+    let zone = &kept[zi];
+    let cols = if zone.columns == 0 {
+        zone.keys.len().max(1)
+    } else {
+        zone.columns
+    };
+    let col = idx % cols;
+    // Standing on a rail's trailing "See all" should not lock vertical intent past the cards.
+    if is_rail_all(key) && col > 0 {
+        Some(col - 1)
+    } else {
+        Some(col)
     }
 }
 
@@ -174,13 +219,21 @@ fn parent_key(s: &State, zones: &[Zone], sidebar: bool, zi: usize, idx: usize) -
         .cloned()
 }
 
-/// A rail's "See all": `rail-recent-0-all`, `rail-continue-watching-all`. The strip's own
-/// `home-library-all` is a chip at the end of its row, not a header, so it must not match.
+/// A rail's "See all" button (`rail-recent-0-all`, `rail-continue-watching-all`,
+/// `search-movies-all`, etc.). `home-library-all` is a regular chip at the end of the library
+/// strip, not a rail header.
 fn is_rail_all(key: &str) -> bool {
-    key.starts_with("rail-") && key.ends_with("-all")
+    (key.starts_with("rail-") || key.starts_with("search-")) && key.ends_with("-all")
 }
 
-fn adjacent(zones: &[Zone], sidebar: bool, zi: usize, idx: usize, delta: isize) -> Option<String> {
+fn adjacent(
+    s: &State,
+    zones: &[Zone],
+    sidebar: bool,
+    zi: usize,
+    idx: usize,
+    delta: isize,
+) -> Option<String> {
     // The sidebar is a fixed list: Down at its end and Up at its start stay put, and Right is
     // the way into content.
     if sidebar && zi == 0 {
@@ -195,10 +248,9 @@ fn adjacent(zones: &[Zone], sidebar: bool, zi: usize, idx: usize, delta: isize) 
         return None;
     }
     let zone = &zones[target];
-    // Entering a rail from a vertical list starts at its first item: the list's row number is
-    // not a column position. A move into the hero always lands on its primary decision, not on
-    // whichever decision happens to sit at the rail's column. Rail-to-rail moves keep the
-    // column.
+    // A move into the hero always lands on its primary decision, not on whichever secondary
+    // button happens to sit at the rail's column. Rail-to-rail and grid moves keep the user's
+    // intended horizontal column (`s.nav_col`), falling back to the source column.
     let hero = zone
         .keys
         .first()
@@ -208,13 +260,13 @@ fn adjacent(zones: &[Zone], sidebar: bool, zi: usize, idx: usize, delta: isize) 
     } else {
         zones[zi].columns
     };
-    let col = idx % source_cols;
+    let source_col = idx % source_cols;
     let at = if hero || (zones[zi].columns == 1 && zone.columns == 0) {
         0
     } else {
-        let at = col.min(zone.keys.len().saturating_sub(1));
-        // Entering a rail from above lands on a card, not on its "See all" header when the
-        // column ran past the shorter rail's cards.
+        let desired = s.nav_col.unwrap_or(source_col);
+        let at = desired.min(zone.keys.len().saturating_sub(1));
+        // Entering a rail vertically lands on a card, never on its trailing "See all" button.
         if is_rail_all(&zone.keys[at]) && at > 0 {
             at - 1
         } else {
@@ -1973,11 +2025,33 @@ mod tests {
             step(&state, Some(first), TvAction::Right).as_deref(),
             Some("rail-continue-watching-service")
         );
-        // Up from a card reaches the rail's See all header, then the lane above it.
+        // Right reaches the last card; Up from that rightmost card reaches See all, and Down
+        // returns to the rightmost card. Up from the left card goes straight to the lane above
+        // (never hijacking focus to See all).
+        let mut cursor = first.to_string();
+        for _ in 0..16 {
+            let Some(next) = step(&state, Some(&cursor), TvAction::Right) else {
+                break;
+            };
+            cursor = next;
+        }
+        assert!(
+            cursor.starts_with("rail-continue-watching-") && cursor != "rail-continue-watching-all"
+        );
         assert_eq!(
-            step(&state, Some(first), TvAction::Up).as_deref(),
+            step(&state, Some(&cursor), TvAction::Up).as_deref(),
             Some("rail-continue-watching-all")
         );
+        assert_eq!(
+            step(&state, Some("rail-continue-watching-all"), TvAction::Down).as_deref(),
+            Some(cursor.as_str())
+        );
+        // Up from the left card goes straight to the lane above (never hijacking to See all).
+        assert_eq!(
+            step(&state, Some(first), TvAction::Up).as_deref(),
+            Some("home-hero-play")
+        );
+        // Up from See all also leaves the rail cleanly to the lane above.
         assert_eq!(
             step(&state, Some("rail-continue-watching-all"), TvAction::Up).as_deref(),
             Some("home-hero-play")
@@ -2031,16 +2105,47 @@ mod tests {
             step(&state, Some("home-hero-play"), TvAction::Down).as_deref(),
             Some("rail-continue-watching-quiet-floor")
         );
-        // Up from a rail card reaches its See all header; Up again is the hero's primary
-        // decision, not Details.
+        // Up from a rail card goes straight to the hero's primary decision (never to See all).
         assert_eq!(
             step(&state, Some("rail-continue-watching-service"), TvAction::Up).as_deref(),
-            Some("rail-continue-watching-all")
-        );
-        assert_eq!(
-            step(&state, Some("rail-continue-watching-all"), TvAction::Up).as_deref(),
             Some("home-hero-play")
         );
+        // Up/Down from the top-left stays strictly on the left column and never drifts to See all.
+        let mut cur = "home-hero-play".to_string();
+        let mut down_path = Vec::new();
+        for _ in 0..4 {
+            cur = step(&state, Some(&cur), TvAction::Down).expect("next lane down");
+            assert!(
+                !is_rail_all(&cur),
+                "Down from left column must never land on See all, got {cur}"
+            );
+            assert_eq!(
+                column_of(&state, &cur),
+                Some(0),
+                "stayed in column 0 at {cur}"
+            );
+            down_path.push(cur.clone());
+        }
+        for expected in down_path.iter().rev().skip(1) {
+            cur = step(&state, Some(&cur), TvAction::Up).expect("next lane up");
+            assert_eq!(&cur, expected, "Up retraces the exact left column");
+        }
+        assert_eq!(
+            step(&state, Some(&cur), TvAction::Up).as_deref(),
+            Some("home-hero-play")
+        );
+        // Horizontal column intent is preserved across a narrower row (Hero).
+        state.nav_col = Some(1);
+        assert_eq!(
+            step(&state, Some("rail-continue-watching-service"), TvAction::Up).as_deref(),
+            Some("home-hero-play")
+        );
+        assert_eq!(
+            step(&state, Some("home-hero-play"), TvAction::Down).as_deref(),
+            Some("rail-continue-watching-service"),
+            "Down from Hero restores the remembered horizontal column"
+        );
+        state.nav_col = None;
         // Off is the default: the sidebar's Right reaches the first rail directly.
         state.home_hero = false;
         assert!(!contains(&state, "home-hero-play"));

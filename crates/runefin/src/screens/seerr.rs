@@ -640,7 +640,7 @@ pub(super) fn discover_card(item: &seerr_api::DiscoverItem, s: &State, t: &tok::
         .cursor(rune::Cursor::Pointer)
         .on_press(move |s: &mut State| s.open_seerr_detail(media_type.clone(), tmdb_id))
         .child({
-            let poster_box = el()
+            let mut poster_box = el()
                 .w(CARD_W)
                 .h(CARD_H)
                 .radius(10.0)
@@ -649,13 +649,18 @@ pub(super) fn discover_card(item: &seerr_api::DiscoverItem, s: &State, t: &tok::
                 .inset_edge()
                 .outline(1.0, 0.0, t.card_border)
                 .t_shadow(10.0, 24.0, t.shadow_soft);
+            if cfg!(feature = "tizen") {
+                poster_box = poster_box
+                    .scale(if focused { 1.045 } else { 1.0 })
+                    .motion(crate::theme::motion::HOVER);
+            }
             super::report_focused_rect(poster_box, s, &card_key)
                 .child(poster)
                 .children(
                     (state != seerr_api::MediaStatus::Unknown)
                         .then(|| el().absolute(8.0, 8.0).child(status_chip(state, t))),
                 )
-                .children((cfg!(feature = "tizen") && focused).then(|| super::tv_focus_edge(10.0)))
+                .children(cfg!(feature = "tizen").then(|| super::tv_focus_edge(10.0, focused)))
         })
         .child(
             text(item.title().to_string())

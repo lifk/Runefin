@@ -676,6 +676,29 @@ fn tv_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
                     s.search.query.focused = false;
                 }
                 s.note_focus(target.clone());
+                // Maintain the user's horizontal column intent: Left/Right updates it, while
+                // Up/Down preserves it across narrower rows (hero, short rails) so vertical
+                // browsing never drifts toward an edge.
+                match action {
+                    tv_input::TvAction::Left | tv_input::TvAction::Right => {
+                        if tv_focus::in_sidebar(s, target) {
+                            s.nav_col = None;
+                        } else if focused
+                            .as_deref()
+                            .is_some_and(|key| tv_focus::in_sidebar(s, key))
+                        {
+                            s.nav_col = Some(0);
+                        } else {
+                            s.nav_col = tv_focus::column_of(s, target);
+                        }
+                    }
+                    tv_input::TvAction::Up | tv_input::TvAction::Down if s.nav_col.is_none() => {
+                        s.nav_col = focused
+                            .as_deref()
+                            .and_then(|key| tv_focus::column_of(s, key));
+                    }
+                    _ => {}
+                }
                 // Quiet focus: Rune's own reveal would jump the page to the new control
                 // before the glide below. The router animates every move itself.
                 tx.focus(target.clone(), true);

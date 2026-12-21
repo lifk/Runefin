@@ -298,17 +298,13 @@ fn tile(
         },
     )
     .hover(t.hover)
-    .scale(if focused && !cfg!(feature = "tizen") {
-        1.03
-    } else {
-        1.0
-    })
+    .scale(if focused { 1.04 } else { 1.0 })
     .motion(theme::motion::HOVER)
     .focusable(true)
     .focus_visual(2.0)
     .press_scale(0.98)
     .cursor(rune::Cursor::Pointer)
-    .children((cfg!(feature = "tizen") && focused).then(|| super::tv_focus_edge(10.0)))
+    .children(cfg!(feature = "tizen").then(|| super::tv_focus_edge(10.0, focused)))
     .child(
         el().absolute(12.0, 10.0)
             .w(badge_size)

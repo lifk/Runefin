@@ -915,6 +915,9 @@ pub struct State {
     pub focused_key: Option<String>,
     /// The focused poster's drawn rect, for the halo that must paint outside a rail's clip.
     pub focused_card_rect: Option<[f32; 4]>,
+    /// The user's intended horizontal column for vertical D-pad moves so crossing a narrower
+    /// row (like the hero or a short rail) does not permanently drift focus toward the edge.
+    pub nav_col: Option<usize>,
     /// The route the last focus request was for, so a route change arms `focus_first` once.
     focus_route: Option<Route>,
     /// Layer-open edges, so a menu that appears takes focus once instead of every poll.
@@ -1345,6 +1348,7 @@ impl State {
             focus_first: big_screen,
             focused_key: None,
             focused_card_rect: None,
+            nav_col: None,
             focus_route: None,
             focus_layers: FocusLayers::default(),
             card_menu_focus: None,
@@ -3139,10 +3143,12 @@ impl State {
         }
         if self.focus_route.as_ref() != Some(&self.route) {
             self.focus_route = Some(self.route.clone());
+            self.nav_col = None;
             if let Some(saved) = self.detail_return_focus.take()
                 && !matches!(self.route, Route::Detail { .. })
                 && crate::tv_focus::contains(self, &saved)
             {
+                self.nav_col = crate::tv_focus::column_of(self, &saved);
                 self.focus_first = false;
                 return Some(saved);
             }
@@ -5280,6 +5286,7 @@ mod tests {
             focus_first: false,
             focused_key: None,
             focused_card_rect: None,
+            nav_col: None,
             focus_route: None,
             focus_layers: FocusLayers::default(),
             card_menu_focus: None,

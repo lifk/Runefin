@@ -355,7 +355,11 @@ pub extern "C" fn runefin_tizen_frame() -> c_int {
             host.animating = frame.animating;
             let after = Instant::now();
             if frame.drew {
-                host.frame_deadline = Some(after + Duration::from_micros(16_667));
+                // Pace to 60 Hz from frame start (not frame end) so 10-16 ms animating frames run
+                // at true 60 fps instead of halving to 30 fps, while a 2 ms floor still prevents
+                // burst presents from stalling the Wayland compositor swap queue.
+                let target = started + Duration::from_micros(16_667);
+                host.frame_deadline = Some(target.max(after + Duration::from_millis(2)));
             }
             host.wake_deadline = frame.wake_after_secs.map(|seconds| {
                 if seconds.is_finite() && seconds > 0.0 {
