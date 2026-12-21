@@ -1611,15 +1611,6 @@ fn home_hero(s: &State, t: &tok::Theme) -> Option<El> {
                             .mt(6.0)
                             .child(
                                 theme::hero_play_button("home-hero-play", cta_label, t)
-                                    .scale(
-                                        if cfg!(feature = "tizen")
-                                            && s.focused_key.as_deref() == Some("home-hero-play")
-                                        {
-                                            1.04
-                                        } else {
-                                            1.0
-                                        },
-                                    )
                                     .on_press(move |s: &mut State| s.play_episode(play.clone())),
                             )
                             .child(theme::elevation::frosted_pill(
@@ -1631,15 +1622,6 @@ fn home_hero(s: &State, t: &tok::Theme) -> Option<El> {
                                     .radius(8.0)
                                     .center()
                                     .hover(t.hover)
-                                    .scale(
-                                        if cfg!(feature = "tizen")
-                                            && s.focused_key.as_deref() == Some("home-hero-open")
-                                        {
-                                            1.04
-                                        } else {
-                                            1.0
-                                        },
-                                    )
                                     .motion(theme::motion::CONTROL)
                                     .focusable(true)
                                     .focus_visual(2.0)
@@ -1943,8 +1925,8 @@ fn rail(
     col().key(key).w_full().gap(12.0).child(header).child(
         el().w_full().scroll_x().t_scroll_edge_fade(28.0).child(
             row()
-                .px(if cfg!(feature = "tizen") { 8.0 } else { 6.0 })
-                .py(if cfg!(feature = "tizen") { 8.0 } else { 6.0 })
+                .px(6.0)
+                .py(6.0)
                 .gap(CARD_GAP)
                 .focus_group()
                 .children(items.iter().map(|item| card(item, key, s, t))),
@@ -2079,12 +2061,10 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
         .w(RESUME_W)
         .h(RESUME_H)
         .radius(10.0);
-    if cfg!(feature = "tizen") {
-        // Uniform scale stays on Rune's crisp 1-pass vector/image path (0 offscreen FBOs).
-        card = card
-            .scale(if focused { 1.05 } else { 1.0 })
-            .motion(theme::motion::HOVER);
-    } else {
+    if !cfg!(feature = "tizen") {
+        // Scaling a container that holds text re-rasterizes glyphs into the font atlas on rest,
+        // which triggers Mali-G51's ~150 ms texture-upload swap stall on Tizen. On Tizen, wide
+        // cards animate their focus border & highlight wash in 1 pass via `tv_focus_edge`.
         card = card
             .clip_rounded(10.0)
             .fill(t.card)
@@ -2148,8 +2128,8 @@ fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: 
                 .child(theme::progress_bar(RESUME_W, 3.5, watched)),
         );
     }
-    if cfg!(feature = "tizen") {
-        card = card.child(tv_focus_edge(10.0, focused));
+    if cfg!(feature = "tizen") && focused {
+        card = card.child(tv_focus_edge(10.0));
     }
     report_focused_rect(card, s, &card_key)
 }
@@ -2232,17 +2212,12 @@ fn wide_rail(rail: WideRail<'_>, s: &State, t: &tok::Theme) -> El {
                 .scroll_x()
                 .t_scroll_edge_fade(28.0)
                 .child(
-                    row()
-                        .px(if cfg!(feature = "tizen") { 8.0 } else { 0.0 })
-                        .py(if cfg!(feature = "tizen") { 6.0 } else { 0.0 })
-                        .gap(12.0)
-                        .focus_group()
-                        .children(
-                            items
-                                .iter()
-                                .filter(|item| !s.is_home_hidden(&item.id))
-                                .map(|item| wide_card(item, key, s, t, show_progress)),
-                        ),
+                    row().gap(12.0).focus_group().children(
+                        items
+                            .iter()
+                            .filter(|item| !s.is_home_hidden(&item.id))
+                            .map(|item| wide_card(item, key, s, t, show_progress)),
+                    ),
                 ),
         )
 }
@@ -2255,11 +2230,8 @@ fn library_strip(s: &State, t: &tok::Theme) -> El {
         let name = library.name.clone();
         let kind = library.collection_type.clone();
         let is_live = kind.as_deref() == Some("livetv");
-        let chip_key = format!("home-library-{}", library.id);
-        let focused =
-            cfg!(feature = "tizen") && s.focused_key.as_deref() == Some(chip_key.as_str());
         chips = chips.child(
-            el().key(chip_key)
+            el().key(format!("home-library-{}", library.id))
                 .role("button")
                 .label(format!("{} library", library.name))
                 .help(format!("Open {}", library.name))
@@ -2271,7 +2243,6 @@ fn library_strip(s: &State, t: &tok::Theme) -> El {
                 .fill(t.card)
                 .outline(1.0, 0.0, t.card_border)
                 .hover(t.hover)
-                .scale(if focused { 1.04 } else { 1.0 })
                 .motion(theme::motion::CONTROL)
                 .focusable(true)
                 .focus_visual(2.0)
@@ -2811,29 +2782,15 @@ fn report_focused_rect(el: El, s: &State, key: &str) -> El {
     })
 }
 
-/// The TV focus edge for a poster card: a fully inset stroke on the image itself that animates
-/// smoothly in 1 pass (0 offscreen FBOs). Drawing the full width inside keeps all four corners
-/// intact and pixel-locked to the card during both horizontal and vertical scrolls.
-pub(super) fn tv_focus_edge(radius: f32, focused: bool) -> El {
+/// The TV focus edge for a poster card: a fully inset stroke on the image itself. Drawing the
+/// full width inside keeps all four corners intact and pixel-locked to the card during both
+/// horizontal and vertical scrolls with zero extra draw nodes on unfocused cards.
+pub(super) fn tv_focus_edge(radius: f32) -> El {
     el().absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .radius(radius)
-        .fill(if focused {
-            Color::WHITE.alpha(0.05)
-        } else {
-            Color::TRANSPARENT
-        })
-        .outline(
-            theme::focus_width(),
-            -theme::focus_width(),
-            if focused {
-                theme::ring()
-            } else {
-                Color::TRANSPARENT
-            },
-        )
-        .motion(theme::motion::HOVER)
+        .outline(theme::focus_width(), -theme::focus_width(), theme::ring())
         .inert()
 }
 
@@ -2871,12 +2828,7 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
     if !cfg!(feature = "tizen") {
         poster_box = poster_box.clip_rounded(10.0);
     }
-    if cfg!(feature = "tizen") {
-        // Uniform scale stays on Rune's crisp 1-pass vector/image path (0 offscreen FBOs).
-        poster_box = poster_box
-            .scale(if focused { 1.045 } else { 1.0 })
-            .motion(theme::motion::HOVER);
-    } else {
+    if !cfg!(feature = "tizen") {
         poster_box = poster_box
             .scale(if focused && !s.big_screen { 1.05 } else { 1.0 })
             .motion(theme::motion::HOVER)
@@ -2922,8 +2874,8 @@ pub(super) fn card(item: &Item, rail: &str, s: &State, t: &tok::Theme) -> El {
                 .group_opacity(0.0, 1.0),
         );
     }
-    if cfg!(feature = "tizen") {
-        poster_box = poster_box.child(tv_focus_edge(10.0, focused));
+    if cfg!(feature = "tizen") && focused {
+        poster_box = poster_box.child(tv_focus_edge(10.0));
     }
     poster_box = report_focused_rect(poster_box, s, &focus_key);
     // The silent hover preview: a trickplay frame from the item, drawn over its poster once

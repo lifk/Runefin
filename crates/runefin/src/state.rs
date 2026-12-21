@@ -4617,7 +4617,7 @@ impl State {
         if self.pending_images.is_empty() {
             return None;
         }
-        const IDLE_COOLDOWN: Duration = Duration::from_millis(280);
+        const IDLE_COOLDOWN: Duration = Duration::from_millis(200);
         let Some(last) = self.last_input_at else {
             return Some(Duration::ZERO);
         };

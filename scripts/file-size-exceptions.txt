@@ -6,8 +6,8 @@ crates/runefin/src/lib.rs 10390
 crates/runefin/src/screens/detail.rs 2784
 crates/runefin/src/screens/in_app.rs 3529
 crates/runefin/src/screens/library.rs 1758
-crates/runefin/src/screens.rs 3557
-crates/runefin/src/screens/seerr.rs 1611
+crates/runefin/src/screens.rs 3509
+crates/runefin/src/screens/seerr.rs 1606
 crates/runefin/src/screens/settings.rs 1955
 crates/runefin/src/state/in_app_state.rs 4093
 crates/runefin/src/state.rs 5822

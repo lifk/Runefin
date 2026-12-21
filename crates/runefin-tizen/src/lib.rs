@@ -66,7 +66,17 @@ fn frame_delay(host: &Host, now: Instant) -> c_int {
     } else {
         host.wake_deadline.unwrap_or(now)
     };
-    let deadline = host.frame_deadline.map_or(scheduled, |p| scheduled.max(p));
+    let mut deadline = host.frame_deadline.map_or(scheduled, |p| scheduled.max(p));
+    // Continuation animation frames (without new input) pace to 2 vsyncs (30 Hz) so Mali-G51
+    // finishes rasterizing before the next present instead of hitting 120-150 ms eglSwapBuffers
+    // queue stalls. New input (`host.dirty`) still fires on the very next vsync (16.67 ms).
+    if host.animating
+        && !host.dirty
+        && !wake
+        && let Some(prev) = host.frame_deadline
+    {
+        deadline = deadline.max(prev + Duration::from_micros(16_667));
+    }
     if deadline <= now {
         return 0;
     }
@@ -335,7 +345,13 @@ pub extern "C" fn runefin_tizen_frame() -> c_int {
             host.player_deadline = None;
         }
         if run {
-            if let Some(deadline) = host.frame_deadline
+            let effective_deadline = if host.animating && !host.dirty && !wake {
+                host.frame_deadline
+                    .map(|p| p + Duration::from_micros(16_667))
+            } else {
+                host.frame_deadline
+            };
+            if let Some(deadline) = effective_deadline
                 && now < deadline
             {
                 if wake {
@@ -355,11 +371,10 @@ pub extern "C" fn runefin_tizen_frame() -> c_int {
             host.animating = frame.animating;
             let after = Instant::now();
             if frame.drew {
-                // Pace to 60 Hz from frame start (not frame end) so 10-16 ms animating frames run
-                // at true 60 fps instead of halving to 30 fps, while a 2 ms floor still prevents
-                // burst presents from stalling the Wayland compositor swap queue.
-                let target = started + Duration::from_micros(16_667);
-                host.frame_deadline = Some(target.max(after + Duration::from_millis(2)));
+                // EGL swap on Tizen's Wayland compositor returns before the previous buffer is
+                // released; presenting again in <1 vsync after swap triggers 120-155 ms
+                // eglSwapBuffers stalls on the UI thread. Always wait 1 vsync after swap.
+                host.frame_deadline = Some(after + Duration::from_micros(16_667));
             }
             host.wake_deadline = frame.wake_after_secs.map(|seconds| {
                 if seconds.is_finite() && seconds > 0.0 {
