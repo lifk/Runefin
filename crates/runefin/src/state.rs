@@ -874,6 +874,7 @@ pub struct State {
     /// fresh frame is not a leave, so it must not clear a preview the scene seeded.
     in_app_hover_armed: bool,
     in_app_trickplay_key: Option<String>,
+    trickplay_tiles: std::collections::VecDeque<String>,
     /// A tile fetch waiting for the pointer to settle. Nothing is queued while a drag is in
     /// motion; the preview shows its loading card until the resting tile arrives.
     trickplay_due: Option<(Item, i64, Instant)>,
@@ -1325,6 +1326,7 @@ impl State {
             in_app_seek_width: 0.0,
             in_app_hover_armed: false,
             in_app_trickplay_key: None,
+            trickplay_tiles: std::collections::VecDeque::new(),
             trickplay_due: None,
             in_app_launching: false,
             pending_in_app: None,
@@ -5263,6 +5265,7 @@ mod tests {
             in_app_seek_width: 0.0,
             in_app_hover_armed: false,
             in_app_trickplay_key: None,
+            trickplay_tiles: std::collections::VecDeque::new(),
             trickplay_due: None,
             in_app_launching: false,
             pending_in_app: None,

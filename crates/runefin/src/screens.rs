@@ -2016,17 +2016,18 @@ fn on_now_rail(s: &State, t: &tok::Theme) -> El {
 fn wide_card(item: &Item, rail: &str, s: &State, t: &tok::Theme, show_progress: bool) -> El {
     let key_id = item.series_id.as_deref().unwrap_or(&item.id);
     let focus_key = format!("{rail}-{key_id}");
+    let render_key = |key: &str| {
+        if cfg!(feature = "tizen") {
+            poster_layers_radius(s, key, SurfaceFit::Fill, Some(10.0))
+        } else {
+            poster_layers(s, key, SurfaceFit::Fill)
+        }
+    };
     let image = s
         .resume_image_key(item)
-        .or_else(|| s.image_key(item))
         .as_deref()
-        .and_then(|key| {
-            if cfg!(feature = "tizen") {
-                poster_layers_radius(s, key, SurfaceFit::Fill, Some(10.0))
-            } else {
-                poster_layers(s, key, SurfaceFit::Fill)
-            }
-        })
+        .and_then(render_key)
+        .or_else(|| s.image_key(item).as_deref().and_then(render_key))
         .unwrap_or_else(|| {
             if cfg!(feature = "tizen") {
                 placeholder(item, t).radius(10.0)

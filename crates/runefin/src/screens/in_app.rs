@@ -2258,7 +2258,8 @@ fn seek_preview(s: &State, session: &crate::state::InAppSession, _t: &tok::Theme
         .w(preview_w)
         .h(preview_h)
         .radius(8.0)
-        .clip_rounded(8.0)
+        // Zero radius keeps rectangular scissor clipping on Tizen (0 rounded-mask FBOs).
+        .clip_rounded(if cfg!(feature = "tizen") { 0.0 } else { 8.0 })
         .fill(Color::BLACK)
         .outline(1.0, 0.0, Color::WHITE.alpha(0.30))
         .t_shadow(0.0, 12.0, Color::BLACK.alpha(0.6));

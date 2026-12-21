@@ -2562,7 +2562,15 @@ impl State {
     /// 960 device pixels, so it asks for 960+ and takes 1280 when the server has it; a desktop
     /// preview is 240 pt and is served by 640. A server with only one set falls back to it.
     pub(crate) fn in_app_trickplay_min_width(&self) -> u32 {
-        if self.big_screen { 960 } else { 480 }
+        if cfg!(feature = "tizen") {
+            // The Tizen scrub preview is 240x135 pt (360x202 px at 1080p); a 320 px sprite is
+            // 4-9x smaller to fetch, JPEG-decode, and upload on Mali-G51 than a 960 px sheet.
+            320
+        } else if self.big_screen {
+            960
+        } else {
+            480
+        }
     }
 
     /// A poster hover is CARD_W points wide; at 1× a 320 set is enough, on a TV 640 is the
@@ -2706,7 +2714,8 @@ impl State {
         self.pending_subtitle_before = None;
         self.in_app_hover = None;
         self.in_app_hover_armed = false;
-        if let Some(key) = self.in_app_trickplay_key.take() {
+        self.in_app_trickplay_key = None;
+        while let Some(key) = self.trickplay_tiles.pop_front() {
             self.forget_image(&key);
         }
         self.trickplay_due = None;

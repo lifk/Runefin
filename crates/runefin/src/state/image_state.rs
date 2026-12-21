@@ -19,9 +19,11 @@ impl State {
             requests.push(request);
         }
         // Every card in a horizontal rail, not just the first screenful: scrolling the rail
-        // must not expose empty boxes until the reader clicks one.
+        // must not expose empty boxes until the reader clicks one. `latest` rails render as
+        // `wide_card`s, so request their 16:9 backdrop (with poster fallback) to match
+        // `resume_image_key`.
         requests.extend(
-            self.image_requests(
+            self.wide_image_requests(
                 self.home_data
                     .latest
                     .iter()
@@ -99,11 +101,19 @@ impl State {
     }
 
     fn resume_images(&self) -> Vec<(String, String, Option<String>, ImagePriority)> {
+        self.wide_image_requests(self.home_data.resume.iter(), ImagePriority::High)
+    }
+
+    fn wide_image_requests<'a>(
+        &self,
+        items: impl Iterator<Item = &'a Item>,
+        priority: ImagePriority,
+    ) -> Vec<(String, String, Option<String>, ImagePriority)> {
         let Some(client) = self.client() else {
             return Vec::new();
         };
         let mut requests = Vec::new();
-        for item in self.home_data.resume.iter() {
+        for item in items {
             let request = if let Some(tag) = item.image_tag(ImageKind::Backdrop) {
                 self.image_request(
                     &client,
@@ -118,13 +128,13 @@ impl State {
                 None
             };
             if let Some(request) = request {
-                // A resume's backdrop can be a 0-byte 200 or an HTML error; keep a real
+                // A wide card's backdrop can be a 0-byte 200 or an HTML error; keep a real
                 // poster/still as the fallback so the card is not left as a letter.
                 let fallback = crate::home::poster_source(item).and_then(|(id, tag, kind)| {
                     (kind != ImageKind::Backdrop)
                         .then(|| client.image_url(id, kind, self.image_width(640), Some(tag), None))
                 });
-                requests.push((request.0, request.1, fallback, ImagePriority::High));
+                requests.push((request.0, request.1, fallback, priority));
             }
         }
         requests
@@ -281,28 +291,24 @@ impl State {
             // retries instead of leaving a permanently blank preview.
             if !self.images.contains_key(&key) && !self.requested_images.contains(&key) {
                 self.fetch_trickplay_tile(item, ms, width, info, key);
+            } else {
+                self.prefetch_adjacent_trickplay(item, ms, width, info);
             }
             return;
         }
         if self.images.contains_key(&key) || self.requested_images.contains(&key) {
-            // A prefetch or an earlier request already has this tile: adopt it now and drop
-            // the old sprite, which nothing will draw once the key moves.
-            if let Some(previous) = self.in_app_trickplay_key.replace(key)
-                && !previous.is_empty()
-            {
-                self.forget_image(&previous);
-            }
+            // A prefetch or recent LRU entry already has this tile: adopt it immediately without
+            // evicting the previous tile so scrubbing back across a boundary stays instant.
+            self.record_trickplay_tile(key);
             self.trickplay_due = None;
+            self.prefetch_adjacent_trickplay(item, ms, width, info);
             return;
         }
         if self.in_app_trickplay_key.is_none() {
             self.fetch_trickplay_tile(item, ms, width, info, key);
         } else {
-            self.trickplay_due = Some((
-                item.clone(),
-                ms,
-                Instant::now() + Duration::from_millis(140),
-            ));
+            self.trickplay_due =
+                Some((item.clone(), ms, Instant::now() + Duration::from_millis(60)));
         }
     }
 
@@ -330,6 +336,72 @@ impl State {
         true
     }
 
+    /// Retain a small LRU window of recent trickplay sprites (current + neighbours) so rapid
+    /// back-and-forth scrubbing across tile boundaries never re-decodes or stalls on the GPU.
+    fn record_trickplay_tile(&mut self, key: String) {
+        const MAX_TRICKPLAY_TILES: usize = 4;
+        self.in_app_trickplay_key = Some(key.clone());
+        self.trickplay_tiles.retain(|existing| existing != &key);
+        self.trickplay_tiles.push_back(key);
+        while self.trickplay_tiles.len() > MAX_TRICKPLAY_TILES {
+            if let Some(oldest) = self.trickplay_tiles.pop_front() {
+                self.forget_image(&oldest);
+            }
+        }
+    }
+
+    fn prefetch_adjacent_trickplay(
+        &mut self,
+        item: &Item,
+        ms: i64,
+        width: u32,
+        info: &jellyfin_api::TrickplayInfo,
+    ) {
+        let Some(client) = self.client() else {
+            return;
+        };
+        let per_tile = info
+            .tile_width
+            .max(1)
+            .saturating_mul(info.tile_height.max(1));
+        let total_tiles = info.thumbnail_count.div_ceil(per_tile);
+        let tile = info.tile_of(info.thumbnail_at(ms));
+        let mut requests = Vec::new();
+        for neighbour in [tile.checked_add(1), tile.checked_sub(1)]
+            .into_iter()
+            .flatten()
+        {
+            if neighbour >= total_tiles {
+                continue;
+            }
+            let key = crate::image::key(
+                &self.config.server_url,
+                &item.id,
+                &format!("Trickplay-{width}-{neighbour}"),
+                None,
+                width,
+            );
+            if self.images.contains_key(&key) || self.requested_images.contains(&key) {
+                continue;
+            }
+            if let Some(url) = client.trickplay_url(&item.id, width, neighbour) {
+                self.trickplay_tiles.retain(|existing| existing != &key);
+                self.trickplay_tiles.push_front(key.clone());
+                requests.push((key, url, None, ImagePriority::Low));
+            }
+        }
+        while self.trickplay_tiles.len() > 4 {
+            if let Some(oldest) = self.trickplay_tiles.pop_front()
+                && self.in_app_trickplay_key.as_deref() != Some(oldest.as_str())
+            {
+                self.forget_image(&oldest);
+            } else {
+                break;
+            }
+        }
+        self.send_images(requests);
+    }
+
     fn fetch_trickplay_tile(
         &mut self,
         item: &Item,
@@ -341,17 +413,12 @@ impl State {
         let Some(client) = self.client() else {
             return;
         };
-        // One sprite is tens of megabytes decoded. Keep only the tile under the pointer so a
-        // long scrub cannot accumulate a film's worth of frames.
-        if let Some(previous) = self.in_app_trickplay_key.replace(key.clone())
-            && previous != key
-        {
-            self.forget_image(&previous);
-        }
+        self.record_trickplay_tile(key.clone());
         let tile = info.tile_of(info.thumbnail_at(ms));
         if let Some(url) = client.trickplay_url(&item.id, width, tile) {
             self.send_images(vec![(key, url, None, ImagePriority::High)]);
         }
+        self.prefetch_adjacent_trickplay(item, ms, width, info);
     }
 
     pub(super) fn image_request(
@@ -518,5 +585,55 @@ mod tests {
         );
         assert_eq!(s.image_width(1280), 2560, "the Home backdrop caps at 2x");
         assert_eq!(s.image_width(1600), 3200, "the detail backdrop caps at 2x");
+    }
+
+    #[test]
+    fn latest_wide_items_request_their_backdrop_key() {
+        let mut s = State::from_config(crate::config::Config::fresh());
+        s.config.server_url = "https://jellyfin.example".into();
+        s.config.token = "tok".into();
+        s.config.user_id = "user".into();
+        s.image_cache = Some(rune::ImageCache::new(std::sync::Arc::new(|| {})));
+        let mut series = crate::demo::home().latest[0].items[0].clone();
+        series.backdrop_image_tags = Some(vec!["bg-tag".into()]);
+        let expected = s
+            .resume_image_key(&series)
+            .expect("backdrop key for wide latest card");
+        s.home_data.latest = vec![crate::home::LatestRail {
+            library: "All libraries".into(),
+            library_id: String::new(),
+            items: vec![series],
+        }];
+        s.request_images();
+        assert!(
+            s.requested_images.contains(&expected),
+            "wide latest items must request resume_image_key ({expected}) so cards do not stay blank"
+        );
+    }
+
+    #[test]
+    fn trickplay_lru_retains_previous_tile_across_boundary() {
+        let mut s = State::from_config(crate::config::Config::fresh());
+        s.config.server_url = "https://jellyfin.example".into();
+        s.config.token = "tok".into();
+        s.config.user_id = "user".into();
+        let mut item = crate::demo::home().resume[0].clone();
+        item.trickplay = Some(crate::demo::trickplay_manifest());
+        s.ensure_trickplay_tile(&item, 10_000);
+        let first = s
+            .in_app_trickplay_key
+            .clone()
+            .expect("first trickplay tile recorded");
+        assert!(s.trickplay_tiles.contains(&first));
+        let second = s
+            .trickplay_key(&item, 16 * 60_000)
+            .expect("second tile key");
+        s.requested_images.insert(second.clone());
+        s.ensure_trickplay_tile(&item, 16 * 60_000);
+        assert_eq!(s.in_app_trickplay_key.as_deref(), Some(second.as_str()));
+        assert!(
+            s.trickplay_tiles.contains(&first),
+            "crossing a tile boundary keeps the previous tile in the LRU"
+        );
     }
 }

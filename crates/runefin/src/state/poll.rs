@@ -179,7 +179,9 @@ impl State {
         }
         if cfg!(feature = "tizen") {
             for message in messages {
-                if matches!(message, Msg::Image { .. }) {
+                // Hold regular poster/backdrop uploads during rapid Home/Library scrolling, but
+                // never stall trickplay tiles while the user is actively scrubbing a video.
+                if matches!(message, Msg::Image { ref key, .. } if !key.contains("-Trickplay-")) {
                     self.pending_images.push_back(message);
                 } else {
                     self.apply(message);
