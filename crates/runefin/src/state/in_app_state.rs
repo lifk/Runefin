@@ -715,13 +715,17 @@ impl State {
                     });
             }
         }
-        // A browser switches audio by asking the server for the stream with that track; the
-        // choice applies only to the item it was made for.
+        // Pass the chosen audio stream index (manual switch or preferred/default track) so
+        // server-side transcodes/remuxes bake the right audio track from frame 0.
+        let item_tracks = item.audio_tracks();
         let audio_index = self
             .in_app_audio_for
             .as_deref()
             .filter(|id| *id == item.id)
-            .and(self.in_app_audio_index);
+            .and(self.in_app_audio_index)
+            .or_else(|| {
+                preferred_audio_track(&item_tracks, &self.audio_language).map(|track| track.index)
+            });
         let playback_request = client
             .as_ref()
             .and_then(|client| client.user_id())
@@ -1016,27 +1020,26 @@ impl State {
         }
     }
 
-    /// Select the preferred audio language once, when the tracks first arrive. Manual choices
-    /// later are never overridden: this only runs while nothing has been picked this session.
+    /// Select the preferred audio track once, when the tracks and player are ready. Matches the
+    /// reader's language preference (handling ISO-639-1/2 aliases like `en`/`eng`, `es`/`spa`),
+    /// or falls back to Jellyfin's `is_default` track so multi-audio items do not blindly play
+    /// container track 0 when track 0 is a dub or commentary. Manual choices are never overridden.
     fn apply_audio_preference(&mut self) {
-        if self.audio_language.is_empty() || self.in_app_audio_chosen {
+        if self.in_app_audio_chosen {
             return;
         }
-        let wanted = self.audio_language.to_ascii_lowercase();
-        let chosen = self
-            .in_app_audio_tracks
-            .iter()
-            .find(|track| {
-                track
-                    .language
-                    .as_deref()
-                    .is_some_and(|language| language.eq_ignore_ascii_case(&wanted))
-            })
-            .map(|track| track.ordinal);
-        if let Some(ordinal) = chosen
-            && let Some(session) = &self.in_app
-        {
-            session.player.select_audio(ordinal);
+        let Some(chosen) =
+            preferred_audio_track(&self.in_app_audio_tracks, &self.audio_language).cloned()
+        else {
+            return;
+        };
+        if let Some(session) = &self.in_app {
+            let (count, current) = session.player.audio_tracks();
+            // Only switch when the pipeline actually carries multiple tracks and isn't already on
+            // the desired track (a single-track transcode already received `audio_stream_index`).
+            if count > 1 && current != chosen.ordinal {
+                session.player.select_audio(chosen.ordinal);
+            }
             self.in_app_audio_chosen = true;
         }
     }
@@ -1981,9 +1984,19 @@ impl State {
                         &self.in_app_subtitles.cues,
                         position - self.in_app_subtitles.delay_ms,
                     )));
+        let position_visible_change = if cfg!(feature = "tizen") {
+            // On Tizen, avoid 10 Hz full-screen transparent OSD redraws while navigating player
+            // settings or scrubbing: the displayed timecode only changes once per second, and
+            // while scrubbing the bar displays `scrub_ms` rather than `position_ms`.
+            show_position
+                && session.scrub_ms.is_none()
+                && (position / 1_000 != session.position_ms / 1_000)
+        } else {
+            show_position && position != session.position_ms
+        };
         let mut changed = changed
             || buffering_changed
-            || (show_position && position != session.position_ms)
+            || position_visible_change
             || subtitle_changed
             || duration != session.duration_ms
             || paused_changed;
@@ -2387,6 +2400,23 @@ impl State {
             return;
         }
         if let Some(session) = &self.in_app {
+            let (count, _) = session.player.audio_tracks();
+            // A single-track server transcode has only one embedded audio stream; restart at the
+            // same position with the chosen Jellyfin `MediaStream.Index` so switching audio works.
+            if session.play_method == "Transcode" && count <= 1 {
+                let item = session.item.clone();
+                let position = session.position_ms;
+                let paused = session.paused;
+                let stream_index = self
+                    .in_app_audio_tracks
+                    .iter()
+                    .find(|track| track.ordinal == ordinal)
+                    .map_or(ordinal, |track| track.index);
+                self.in_app_audio_for = Some(item.id.clone());
+                self.in_app_audio_index = Some(stream_index);
+                self.play_in_app_at(item, Some(position), paused);
+                return;
+            }
             session.player.select_audio(ordinal);
         }
     }
@@ -2932,6 +2962,66 @@ fn shuffle_items(items: &mut [Item]) {
         let swap = (seed % (index as u64 + 1)) as usize;
         items.swap(index, swap);
     }
+}
+
+/// Normalize ISO-639-1 / ISO-639-2 / BCP-47 language tags so `en`, `en-US`, and `eng` match.
+fn canonical_language_code(raw: &str) -> &str {
+    let base = raw.split(['-', '_']).next().unwrap_or(raw);
+    match base {
+        "en" | "eng" => "eng",
+        "es" | "spa" => "spa",
+        "fr" | "fre" | "fra" => "fra",
+        "de" | "ger" | "deu" => "deu",
+        "it" | "ita" => "ita",
+        "pt" | "por" => "por",
+        "ja" | "jpn" => "jpn",
+        "ko" | "kor" => "kor",
+        "zh" | "chi" | "zho" => "zho",
+        "ru" | "rus" => "rus",
+        "nl" | "dut" | "nld" => "nld",
+        "pl" | "pol" => "pol",
+        "sv" | "swe" => "swe",
+        "tr" | "tur" => "tur",
+        "ar" | "ara" => "ara",
+        other => other,
+    }
+}
+
+fn audio_language_matches(track_language: &str, wanted: &str) -> bool {
+    let left = track_language.trim().to_ascii_lowercase();
+    let right = wanted.trim().to_ascii_lowercase();
+    if left.is_empty() || right.is_empty() {
+        return false;
+    }
+    canonical_language_code(&left) == canonical_language_code(&right)
+}
+
+/// Choose the audio track to start with: the reader's preferred language first (preferring the
+/// default track among matches), or Jellyfin's `is_default` track when no language is pinned.
+fn preferred_audio_track<'a>(
+    tracks: &'a [jellyfin_api::AudioTrack],
+    audio_language: &str,
+) -> Option<&'a jellyfin_api::AudioTrack> {
+    if !audio_language.is_empty() {
+        if let Some(track) = tracks.iter().find(|track| {
+            track.is_default
+                && track
+                    .language
+                    .as_deref()
+                    .is_some_and(|language| audio_language_matches(language, audio_language))
+        }) {
+            return Some(track);
+        }
+        if let Some(track) = tracks.iter().find(|track| {
+            track
+                .language
+                .as_deref()
+                .is_some_and(|language| audio_language_matches(language, audio_language))
+        }) {
+            return Some(track);
+        }
+    }
+    tracks.iter().find(|track| track.is_default)
 }
 
 #[cfg(test)]
@@ -4097,6 +4187,49 @@ mod tests {
         assert!(stored >= 10_000, "server kept only {stored} ms");
         eprintln!(
             "in-app playback: {start_position} ms -> {position} ms, server stored {stored} ms"
+        );
+    }
+
+    #[test]
+    fn preferred_audio_track_matches_iso_aliases_and_falls_back_to_default() {
+        let tracks = vec![
+            jellyfin_api::AudioTrack {
+                ordinal: 0,
+                index: 1,
+                display_title: "Spanish - AC3 5.1".into(),
+                language: Some("spa".into()),
+                codec: Some("ac3".into()),
+                channels: Some(6),
+                is_default: false,
+            },
+            jellyfin_api::AudioTrack {
+                ordinal: 1,
+                index: 2,
+                display_title: "English - EAC3 5.1".into(),
+                language: Some("eng".into()),
+                codec: Some("eac3".into()),
+                channels: Some(6),
+                is_default: true,
+            },
+        ];
+        // No language preference: picks Jellyfin's default track (ordinal 1), not track 0.
+        assert_eq!(
+            preferred_audio_track(&tracks, "").map(|t| (t.ordinal, t.index)),
+            Some((1, 2))
+        );
+        // ISO-639-1 ("en") and BCP-47 ("en-US") match Jellyfin's ISO-639-2 ("eng").
+        assert_eq!(
+            preferred_audio_track(&tracks, "en").map(|t| t.ordinal),
+            Some(1)
+        );
+        assert_eq!(
+            preferred_audio_track(&tracks, "en-US").map(|t| t.ordinal),
+            Some(1)
+        );
+        // Explicit Spanish preference overrides the default English track.
+        assert_eq!(
+            preferred_audio_track(&tracks, "es").map(|t| t.ordinal),
+            Some(0)
         );
     }
 }

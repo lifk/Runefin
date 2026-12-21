@@ -104,7 +104,7 @@ pub(super) fn in_app_screen(s: &State) -> El {
             .w(video_w)
             .h(video_h)
             .radius(10.0)
-            .clip_rounded(10.0)
+            .t_clip_rounded(10.0)
             .outline(1.0, 0.0, Color::WHITE.alpha(0.18))
             .t_shadow(0.0, 18.0, Color::BLACK.alpha(0.55))
     } else {
@@ -1129,13 +1129,12 @@ fn audio_panel(s: &State, t: &tok::Theme) -> El {
         .as_ref()
         .map(|session| session.player.audio_tracks().1)
         .unwrap_or(-1);
-    let mut panel = col()
-        .key("in-app-audio-panel")
-        .transition(if cfg!(feature = "tizen") {
-            rune::Transition::offset(0.0, 8.0)
-        } else {
-            rune::Transition::offset(0.0, 8.0).combined(rune::Transition::opacity())
-        })
+    let mut panel = col().key("in-app-audio-panel");
+    if !cfg!(feature = "tizen") {
+        panel = panel
+            .transition(rune::Transition::offset(0.0, 8.0).combined(rune::Transition::opacity()));
+    }
+    panel = panel
         .w(360.0)
         .padding(16.0)
         .gap(6.0)
@@ -1374,13 +1373,12 @@ fn queue_control(
 }
 
 fn queue_panel(s: &State, t: &tok::Theme) -> El {
-    let mut panel = col()
-        .key("in-app-queue-panel")
-        .transition(if cfg!(feature = "tizen") {
-            rune::Transition::offset(0.0, 8.0)
-        } else {
-            rune::Transition::offset(0.0, 8.0).combined(rune::Transition::opacity())
-        })
+    let mut panel = col().key("in-app-queue-panel");
+    if !cfg!(feature = "tizen") {
+        panel = panel
+            .transition(rune::Transition::offset(0.0, 8.0).combined(rune::Transition::opacity()));
+    }
+    panel = panel
         .w(360.0)
         .padding(14.0)
         .gap(4.0)
@@ -3070,22 +3068,18 @@ fn bottom_osd(
     t: &tok::Theme,
 ) -> El {
     let live = session.live;
-    col()
-        .key("in-app-controls")
-        .transition(if cfg!(feature = "tizen") {
-            rune::Transition::offset(0.0, 8.0).springs(rune::SpringPair::new(
-                theme::motion::OSD,
-                theme::motion::OSD,
-            ))
-        } else {
+    let mut osd = col().key("in-app-controls");
+    if !cfg!(feature = "tizen") {
+        osd = osd.transition(
             rune::Transition::offset(0.0, 8.0)
                 .combined(rune::Transition::opacity())
                 .springs(rune::SpringPair::new(
                     theme::motion::OSD,
                     theme::motion::OSD,
-                ))
-        })
-        .absolute(0.0, 0.0)
+                )),
+        );
+    }
+    osd.absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .justify_end()
@@ -3335,13 +3329,12 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
             s.minimize_in_app();
         }));
 
-    let menu = col()
-        .key("in-app-gear-menu")
-        .transition(if cfg!(feature = "tizen") {
-            rune::Transition::offset(0.0, 8.0)
-        } else {
-            rune::Transition::offset(0.0, 8.0).combined(rune::Transition::opacity())
-        })
+    let mut menu = col().key("in-app-gear-menu");
+    if !cfg!(feature = "tizen") {
+        menu = menu
+            .transition(rune::Transition::offset(0.0, 8.0).combined(rune::Transition::opacity()));
+    }
+    let menu = menu
         .w(if s.big_screen { 520.0 } else { 368.0 })
         .padding(10.0)
         .gap(6.0)

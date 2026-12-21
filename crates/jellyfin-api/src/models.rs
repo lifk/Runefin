@@ -92,14 +92,17 @@ pub struct MediaStream {
     pub profile: Option<String>,
 }
 
-/// One playable audio stream. `ordinal` is the index GStreamer's `current-audio` expects.
+/// One playable audio stream. `ordinal` is the 0-based audio-track index GStreamer/AVPlay expects;
+/// `index` is Jellyfin's `MediaStream.Index` for `/PlaybackInfo` `AudioStreamIndex`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AudioTrack {
     pub ordinal: i32,
+    pub index: i32,
     pub display_title: String,
     pub language: Option<String>,
     pub codec: Option<String>,
     pub channels: Option<i32>,
+    pub is_default: bool,
 }
 
 /// A subtitle the app can fetch and draw in Rune. `index` is the server's stream index.
@@ -344,6 +347,7 @@ impl Item {
             .enumerate()
             .map(|(ordinal, stream)| AudioTrack {
                 ordinal: ordinal as i32,
+                index: stream.index,
                 display_title: stream
                     .display_title
                     .clone()
@@ -353,6 +357,7 @@ impl Item {
                 language: stream.language.clone(),
                 codec: stream.codec.clone(),
                 channels: stream.channels,
+                is_default: stream.is_default,
             })
             .collect()
     }

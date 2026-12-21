@@ -200,6 +200,8 @@ struct Shared {
     muted: AtomicBool,
     position_ms: AtomicI64,
     duration_ms: AtomicI64,
+    audio_track_count: std::sync::atomic::AtomicI32,
+    audio_track_current: std::sync::atomic::AtomicI32,
     error: Mutex<Option<String>>,
     start: Mutex<StartState>,
     cv: Condvar,
@@ -224,6 +226,8 @@ impl Shared {
             muted: AtomicBool::new(false),
             position_ms: AtomicI64::new(0),
             duration_ms: AtomicI64::new(0),
+            audio_track_count: std::sync::atomic::AtomicI32::new(1),
+            audio_track_current: std::sync::atomic::AtomicI32::new(0),
             error: Mutex::new(None),
             start: Mutex::new(StartState {
                 prepared: false,
@@ -744,25 +748,15 @@ impl TizenPlayer for Playback {
     }
 
     fn audio_tracks(&self) -> (i32, i32) {
-        let Some(handle) = self.shared.handle() else {
-            return (1, 1);
-        };
-        let Ok(api) = api() else {
-            return (1, 1);
-        };
-        let mut count: c_int = 0;
-        let mut current: c_int = 0;
-        // SAFETY: handle is a live player handle and both outputs are valid pointers.
-        let count_rc =
-            unsafe { (api.get_track_count)(handle, PLAYER_STREAM_TYPE_AUDIO, &mut count) };
-        // SAFETY: same as above.
-        let current_rc =
-            unsafe { (api.get_current_track)(handle, PLAYER_STREAM_TYPE_AUDIO, &mut current) };
-        if count_rc == 0 && current_rc == 0 && count > 0 {
-            (count, current.max(0))
-        } else {
-            (1, 1)
-        }
+        // Lock-free cached values: `view()` calls this on every OSD / settings frame on the UI
+        // thread, so it must never block on AVPlay's media pipeline lock.
+        let count = self.shared.audio_track_count.load(Ordering::Acquire).max(1);
+        let current = self
+            .shared
+            .audio_track_current
+            .load(Ordering::Acquire)
+            .max(0);
+        (count, current)
     }
 
     fn select_audio(&self, ordinal: i32) {
@@ -772,6 +766,10 @@ impl TizenPlayer for Playback {
         if ordinal < 0 {
             return;
         }
+        self.shared
+            .audio_track_current
+            .store(ordinal, Ordering::Release);
+        let shared = Arc::clone(&self.shared);
         self.enqueue_control(move || {
             let Ok(api) = api() else {
                 return;
@@ -781,6 +779,8 @@ impl TizenPlayer for Playback {
             unsafe {
                 (api.select_track)(handle, PLAYER_STREAM_TYPE_AUDIO, ordinal as c_int);
             }
+            refresh_audio_tracks(&shared);
+            shared.wake();
         });
     }
 
@@ -863,6 +863,28 @@ fn update_display_for(shared: &Arc<Shared>, rect: Option<[f32; 4]>) {
         }
     }
     *last = wanted;
+}
+
+fn refresh_audio_tracks(shared: &Shared) {
+    let Some(handle) = shared.handle() else {
+        return;
+    };
+    let Ok(api) = api() else {
+        return;
+    };
+    let mut count: c_int = 0;
+    let mut current: c_int = 0;
+    // SAFETY: handle is a live player handle and both outputs are valid pointers.
+    let count_rc = unsafe { (api.get_track_count)(handle, PLAYER_STREAM_TYPE_AUDIO, &mut count) };
+    // SAFETY: same as above.
+    let current_rc =
+        unsafe { (api.get_current_track)(handle, PLAYER_STREAM_TYPE_AUDIO, &mut current) };
+    if count_rc == 0 && count > 0 {
+        shared.audio_track_count.store(count, Ordering::Release);
+    }
+    if current_rc == 0 && current >= 0 {
+        shared.audio_track_current.store(current, Ordering::Release);
+    }
 }
 
 pub fn update_display(rect: Option<[f32; 4]>) {
@@ -1024,6 +1046,7 @@ impl TizenPlayerBackend for AvBackend {
             shared.position_ms.store(started, Ordering::Release);
         }
         refresh_clock(&shared);
+        refresh_audio_tracks(&shared);
         let rect = runefin::tizen::video_rect();
         update_display_for(&shared, rect);
         Ok((Box::new(playback), started_ms))

@@ -1229,17 +1229,21 @@ pub fn audio_tracks() -> Vec<jellyfin_api::AudioTrack> {
     vec![
         jellyfin_api::AudioTrack {
             ordinal: 0,
+            index: 1,
             display_title: "Japanese - OPUS - Stereo".into(),
             language: Some("jpn".into()),
             codec: Some("opus".into()),
             channels: Some(2),
+            is_default: true,
         },
         jellyfin_api::AudioTrack {
             ordinal: 1,
+            index: 2,
             display_title: "English - AAC - 5.1".into(),
             language: Some("eng".into()),
             codec: Some("aac".into()),
             channels: Some(6),
+            is_default: false,
         },
     ]
 }
