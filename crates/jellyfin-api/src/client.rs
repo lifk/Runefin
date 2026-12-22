@@ -545,6 +545,80 @@ impl Client {
         })
     }
 
+    /// The profile for Samsung Tizen TVs (AVPlay). Samsung dropped DTS licensing starting with
+    /// 2018 models and internal Tizen apps cannot decode or bitstream-passthrough DTS or lossless
+    /// Dolby TrueHD over eARC (AVPlay silently drops those tracks and falls back to another track
+    /// such as a commentary). Omitting `dts`/`truehd` from direct play while allowing `hevc` and
+    /// `eac3,ac3,aac` in transcoding lets Jellyfin Direct-Stream 4K HDR HEVC video untouched and
+    /// transcode only the unsupported audio track into 5.1 E-AC3/AC3 for eARC output.
+    pub fn tizen_device_profile() -> serde_json::Value {
+        serde_json::json!({
+            "Name": "Runefin Tizen",
+            "MaxStreamingBitrate": 1_000_000_000,
+            "MaxStaticBitrate": 1_000_000_000,
+            "DirectPlayProfiles": [
+                {
+                    "Type": "Video",
+                    "Container": "mkv,mp4,m4v,mov,avi,webm,ts,mpegts,m2ts,mts",
+                    "VideoCodec": "h264,hevc,av1,vp9,mpeg4,vc1",
+                    "AudioCodec": "aac,ac3,eac3,flac,opus,vorbis,mp3,pcm_s24le,pcm_s16le,pcm_s32le,pcm_mulaw,pcm_alaw"
+                },
+                {
+                    "Type": "Audio",
+                    "Container": "mp3,flac,aac,m4a,ogg,opus,wav",
+                    "AudioCodec": "mp3,aac,flac,opus,vorbis"
+                }
+            ],
+            "TranscodingProfiles": [
+                {
+                    "Type": "Video",
+                    "Container": "ts",
+                    "Protocol": "hls",
+                    "Context": "Streaming",
+                    "VideoCodec": "hevc,h264",
+                    "AudioCodec": "eac3,ac3,aac",
+                    "MaxAudioChannels": "6"
+                },
+                {
+                    "Type": "Audio",
+                    "Container": "mp3",
+                    "Protocol": "http",
+                    "Context": "Streaming",
+                    "AudioCodec": "mp3",
+                    "MaxAudioChannels": "2"
+                }
+            ],
+            "CodecProfiles": [
+                {
+                    "Type": "Video",
+                    "Codec": "h264",
+                    "Conditions": [
+                        { "Condition": "LessThanEqual", "Property": "VideoBitDepth", "Value": "10", "IsRequired": false }
+                    ]
+                },
+                {
+                    "Type": "Video",
+                    "Codec": "hevc",
+                    "Conditions": [
+                        { "Condition": "LessThanEqual", "Property": "VideoBitDepth", "Value": "10", "IsRequired": false },
+                        { "Condition": "NotEquals", "Property": "VideoRangeType", "Value": "DOVI", "IsRequired": false }
+                    ]
+                }
+            ],
+            "SubtitleProfiles": [
+                { "Format": "srt", "Method": "External" },
+                { "Format": "subrip", "Method": "External" },
+                { "Format": "vtt", "Method": "External" },
+                { "Format": "mov_text", "Method": "External" },
+                { "Format": "ass", "Method": "External" },
+                { "Format": "ssa", "Method": "External" },
+                { "Format": "pgssub", "Method": "External" },
+                { "Format": "dvdsub", "Method": "External" },
+                { "Format": "dvbsub", "Method": "External" }
+            ]
+        })
+    }
+
     /// The profile this build sends. It describes the native players' capabilities: Matroska,
     /// MP4/MOV, AVI, MPEG-TS and WebM, H.264/HEVC/AV1/VP9/MPEG-4/VC-1, and the usual audio codecs.
     /// HDR metadata is left to the sink, so HDR files direct-play when the decoder advertises

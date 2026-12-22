@@ -152,6 +152,10 @@ pub fn step(s: &State, focused: Option<&str>, action: TvAction) -> Option<String
         TvAction::Up if !rail_all && has_rail_all && idx == last_card_idx && col > 0 => {
             zone.keys.last().cloned()
         }
+        // On the player OSD, moving vertically into the centered transport cluster always lands on
+        // the primary Play/Pause button (`in-app-pause`) rather than drifting to `in-app-back-10`.
+        TvAction::Up if focused == "in-app-seek" => Some("in-app-pause".into()),
+        TvAction::Down if focused == "in-app-stop" => Some("in-app-pause".into()),
         TvAction::Up if row > 0 => {
             let desired = s.nav_col.unwrap_or(col).min(cols.saturating_sub(1));
             Some(zone.keys[(row - 1) * cols + desired].clone())
@@ -2491,7 +2495,11 @@ mod tests {
         );
         assert_eq!(
             step(&state, Some("in-app-seek"), TvAction::Up).as_deref(),
-            Some("in-app-back-10")
+            Some("in-app-pause")
+        );
+        assert_eq!(
+            step(&state, Some("in-app-stop"), TvAction::Down).as_deref(),
+            Some("in-app-pause")
         );
         assert_eq!(
             step(&state, Some("in-app-pause"), TvAction::Right).as_deref(),

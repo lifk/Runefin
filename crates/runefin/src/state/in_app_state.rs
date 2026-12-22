@@ -750,7 +750,9 @@ impl State {
                 allow_audio_stream_copy: true,
                 #[cfg(target_arch = "wasm32")]
                 device_profile: Client::web_device_profile(),
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(feature = "tizen")]
+                device_profile: Client::tizen_device_profile(),
+                #[cfg(all(not(target_arch = "wasm32"), not(feature = "tizen")))]
                 device_profile: Client::device_profile(),
             });
         let fallback = url.clone();
@@ -2168,6 +2170,16 @@ impl State {
         changed
     }
 
+    /// How long the OSD stays visible after the last input before hiding itself.
+    /// Living-room remotes need a little more breathing room than a desktop pointer.
+    pub(crate) fn osd_timeout(&self) -> Duration {
+        if self.big_screen {
+            Duration::from_secs(5)
+        } else {
+            Duration::from_secs(3)
+        }
+    }
+
     /// Reveal the player controls and restart the idle timer.
     pub fn show_in_app_osd(&mut self) {
         if self.in_app.is_some() {
@@ -2178,8 +2190,43 @@ impl State {
             }
             self.in_app_last_input = Instant::now();
             self.osd_visible = true;
-            self.osd_hide_at = Some(Instant::now() + Duration::from_secs(3));
+            // Never arm the auto-hide timer while a panel is open or the user is scrubbing.
+            if !self.player_panel_open()
+                && !self.player_gear_visible()
+                && !self
+                    .in_app
+                    .as_ref()
+                    .is_some_and(|session| session.scrub_ms.is_some())
+            {
+                self.osd_hide_at = Some(Instant::now() + self.osd_timeout());
+            }
         }
+    }
+
+    /// Dismiss the player controls immediately (for example on Back from a TV remote).
+    pub fn hide_in_app_osd(&mut self) {
+        self.clear_in_app_hover();
+        if let Some(session) = &mut self.in_app {
+            session.scrub_ms = None;
+        }
+        self.osd_visible = false;
+        self.osd_hide_at = None;
+    }
+
+    /// Discard an uncommitted timeline scrub preview and leave playback at its current position.
+    pub fn cancel_in_app_scrub(&mut self) -> bool {
+        let had = self
+            .in_app
+            .as_ref()
+            .is_some_and(|session| session.scrub_ms.is_some());
+        if had {
+            self.clear_in_app_hover();
+            if let Some(session) = &mut self.in_app {
+                session.scrub_ms = None;
+            }
+            self.osd_hide_at = Some(Instant::now() + self.osd_timeout());
+        }
+        had
     }
 
     /// Step the rate up or down. The first press from 1× is 1.25× (or 0.75× going back).
@@ -2680,7 +2727,7 @@ impl State {
         };
         self.clear_in_app_hover();
         self.seek_in_app_to(target);
-        self.osd_hide_at = Some(Instant::now() + Duration::from_secs(3));
+        self.osd_hide_at = Some(Instant::now() + self.osd_timeout());
     }
 
     /// Commit a timeline drag. A cancelled drag only clears the preview and leaves the player

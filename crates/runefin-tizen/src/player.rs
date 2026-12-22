@@ -58,6 +58,7 @@ struct Api {
     set_completed_cb: unsafe extern "C" fn(PlayerH, CompletedCb, *mut c_void) -> c_int,
     set_error_cb: unsafe extern "C" fn(PlayerH, ErrorCb, *mut c_void) -> c_int,
     set_buffering_cb: unsafe extern "C" fn(PlayerH, BufferingCb, *mut c_void) -> c_int,
+    set_streaming_buffering_time: Option<unsafe extern "C" fn(PlayerH, c_int, c_int) -> c_int>,
 }
 
 // The C library owns the player's synchronization; every field is a plain function pointer.
@@ -127,6 +128,7 @@ fn load_api() -> Result<Api, String> {
         set_completed_cb: field_symbol(library, "player_set_completed_cb")?,
         set_error_cb: field_symbol(library, "player_set_error_cb")?,
         set_buffering_cb: field_symbol(library, "player_set_buffering_cb")?,
+        set_streaming_buffering_time: symbol(library, "player_set_streaming_buffering_time").ok(),
     })
 }
 
@@ -959,6 +961,14 @@ fn create_and_prepare(
     if rc != 0 {
         cleanup_player(api, handle, shared);
         return Err(format!("AVPlay set_uri failed ({rc})"));
+    }
+    // Lower Tizen's default 4-5 s HTTP prebuffer to 1.0 s prebuffer / 1.5 s rebuffer so LAN
+    // Jellyfin playback starts and resumes from seeks quickly instead of sitting in Buffering.
+    if !audio_only && let Some(set_buf) = api.set_streaming_buffering_time {
+        // SAFETY: handle is in PLAYER_STATE_IDLE as required by player_set_streaming_buffering_time.
+        unsafe {
+            let _ = set_buf(handle, 1000, 1500);
+        }
     }
     // SAFETY: handle is idle and the callback data is kept alive by the Playback.
     let rc = unsafe { (api.prepare_async)(handle, Some(on_prepared), data) };

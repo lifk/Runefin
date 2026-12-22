@@ -622,7 +622,8 @@ fn tv_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             _ => {}
         }
     }
-    // On the timeline, Left/Right move the preview and OK commits it.
+    // On the timeline, Left/Right move the preview and OK commits it; Up/Down leave the bar
+    // and discard any uncommitted scrub preview so a stale thumbnail never lingers.
     if s.big_screen
         && s.in_app.is_some()
         && !s.in_app_minimized
@@ -642,8 +643,15 @@ fn tv_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
                 s.commit_in_app_scrub();
                 return true;
             }
+            tv_input::TvAction::Up | tv_input::TvAction::Down => {
+                s.cancel_in_app_scrub();
+            }
             _ => {}
         }
+    }
+    // Keep the OSD alive while the viewer is actively moving around it with the remote.
+    if s.in_app.is_some() && !s.in_app_minimized && s.osd_visible && action.is_direction() {
+        s.show_in_app_osd();
     }
     if !action.is_direction() {
         return false;
@@ -841,11 +849,18 @@ fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
                 return true;
             }
             Key::Up => {
-                s.adjust_in_app_volume(0.05);
+                // On Tizen TV, volume belongs to the TV/soundbar remote. Pressing Up while the
+                // OSD is hidden simply reveals the OSD (and focuses the timeline) instead of
+                // silently changing AVPlay's internal gain.
+                if !cfg!(feature = "tizen") {
+                    s.adjust_in_app_volume(0.05);
+                }
                 return true;
             }
             Key::Down => {
-                s.adjust_in_app_volume(-0.05);
+                if !cfg!(feature = "tizen") {
+                    s.adjust_in_app_volume(-0.05);
+                }
                 return true;
             }
             _ if s.shortcut_matches(crate::shortcuts::Action::Mute, key) => {
@@ -942,6 +957,16 @@ fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if s.in_app.is_some() && !s.in_app_minimized {
+        // Cancelling an active timeline scrub never exits the movie.
+        if s.cancel_in_app_scrub() {
+            return true;
+        }
+        // On Tizen TV, the first Back press dismisses the visible OSD (like Netflix/Apple TV+)
+        // so the viewer can clear the overlay immediately; a second Back stops playback.
+        if cfg!(feature = "tizen") && s.osd_visible {
+            s.hide_in_app_osd();
+            return true;
+        }
         s.stop_in_app();
         return true;
     }

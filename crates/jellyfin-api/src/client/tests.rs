@@ -397,6 +397,49 @@ fn the_video_transcode_profile_offers_five_point_one() {
 }
 
 #[test]
+fn the_tizen_device_profile_excludes_dts_and_truehd_and_preserves_hevc_stream_copy() {
+    let profile = Client::tizen_device_profile();
+    let direct = profile["DirectPlayProfiles"]
+        .as_array()
+        .expect("direct play profiles")
+        .iter()
+        .find(|entry| entry["Type"] == "Video")
+        .expect("a video direct play profile");
+    let audio_codecs: Vec<&str> = direct["AudioCodec"]
+        .as_str()
+        .expect("direct play audio codecs")
+        .split(',')
+        .collect();
+    assert!(!audio_codecs.contains(&"dts"));
+    assert!(!audio_codecs.contains(&"truehd"));
+    assert!(audio_codecs.contains(&"ac3"));
+    assert!(audio_codecs.contains(&"eac3"));
+    assert!(audio_codecs.contains(&"aac"));
+
+    let transcode = profile["TranscodingProfiles"]
+        .as_array()
+        .expect("transcoding profiles")
+        .iter()
+        .find(|entry| entry["Type"] == "Video")
+        .expect("a video transcoding profile");
+    let vcodecs: Vec<&str> = transcode["VideoCodec"]
+        .as_str()
+        .expect("transcode video codecs")
+        .split(',')
+        .collect();
+    assert!(vcodecs.contains(&"hevc"));
+    assert!(vcodecs.contains(&"h264"));
+    let acodecs: Vec<&str> = transcode["AudioCodec"]
+        .as_str()
+        .expect("transcode audio codecs")
+        .split(',')
+        .collect();
+    assert!(acodecs.contains(&"eac3"));
+    assert!(acodecs.contains(&"ac3"));
+    assert_eq!(transcode["MaxAudioChannels"], "6");
+}
+
+#[test]
 fn the_download_profile_asks_for_one_progressive_file() {
     let profile = Client::download_profile();
     let video = profile["TranscodingProfiles"]
