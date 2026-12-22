@@ -1563,7 +1563,10 @@ fn ratings(s: &State, detail: &DetailState, t: &tok::Theme) -> Option<El> {
             t,
         ));
         any = true;
-    } else if let Some(imdb) = item.provider_ids.get("Imdb") {
+    } else if !s.big_screen
+        && !cfg!(feature = "tizen")
+        && let Some(imdb) = item.provider_ids.get("Imdb")
+    {
         let id = imdb.clone();
         row = row.child(
             el().key("detail-imdb-link")

@@ -3370,7 +3370,13 @@ impl State {
         if rails != self.focus_layers.home_rails {
             self.focus_layers.home_rails = rails;
             if rails {
+                self.overlay_return_focus = self.focused_key.clone();
                 return Some("home-rails-all".into());
+            }
+            if let Some(saved) = self.overlay_return_focus.take()
+                && crate::tv_focus::contains(self, &saved)
+            {
+                return Some(saved);
             }
             self.focus_first = true;
         }
@@ -3380,10 +3386,17 @@ impl State {
             if card {
                 return Some("card-menu-open".into());
             }
-            if let Some(key) = self.card_menu_focus.take() {
+            // If another modal (Cast / Playlist / Collection picker) replaced the card menu,
+            // carry the card's focus key forward so closing that modal returns to the card.
+            if self.cast_picker_open || self.playlist_picker_open || self.collection_picker_open {
+                if let Some(key) = self.card_menu_focus.take() {
+                    self.overlay_return_focus = Some(key);
+                }
+            } else if let Some(key) = self.card_menu_focus.take() {
                 return Some(key);
+            } else {
+                self.focus_first = true;
             }
-            self.focus_first = true;
         }
         let gear = self.in_app_gear_open;
         if gear != self.focus_layers.gear {
@@ -3419,6 +3432,8 @@ impl State {
             }
             let back = if self.player_gear_visible() {
                 "in-app-subtitles"
+            } else if cfg!(feature = "tizen") {
+                "in-app-quick-subtitles"
             } else {
                 "in-app-gear"
             };
@@ -3436,20 +3451,74 @@ impl State {
         if audio != self.focus_layers.audio {
             self.focus_layers.audio = audio;
             if audio {
-                return self
+                let current = self
+                    .in_app
+                    .as_ref()
+                    .map(|session| session.player.audio_tracks().1)
+                    .unwrap_or(0);
+                let active = self
                     .in_app_audio_tracks
-                    .first()
+                    .iter()
+                    .find(|track| track.ordinal == current)
+                    .or_else(|| self.in_app_audio_tracks.first())
                     .map(|track| format!("audio-track-{}", track.ordinal));
+                return active.or_else(|| {
+                    Some(if cfg!(feature = "tizen") {
+                        "audio-close".into()
+                    } else {
+                        "audio-downmix".into()
+                    })
+                });
             }
-            return self.in_app_focus("in-app-audio");
+            let back = if self.player_gear_visible() {
+                "in-app-audio"
+            } else if cfg!(feature = "tizen") {
+                "in-app-quick-audio"
+            } else {
+                "in-app-gear"
+            };
+            return self.in_app_focus(back);
         }
         let chapters = self.in_app_chapters_open;
         if chapters != self.focus_layers.chapters {
             self.focus_layers.chapters = chapters;
             if chapters {
-                return Some("in-app-chapter-0".into());
+                let count = self
+                    .in_app
+                    .as_ref()
+                    .map_or(0, |session| session.item.chapters.len());
+                if count > 0 {
+                    let pos = self
+                        .in_app
+                        .as_ref()
+                        .map_or(0, |session| session.position_ms);
+                    let current = self
+                        .in_app
+                        .as_ref()
+                        .and_then(|session| {
+                            session
+                                .item
+                                .chapters
+                                .iter()
+                                .rposition(|chapter| chapter.start_ms() <= pos)
+                        })
+                        .unwrap_or(0);
+                    return Some(format!("in-app-chapter-{current}"));
+                }
+                return Some("in-app-gear".into());
             }
-            return self.in_app_focus("in-app-chapters");
+            let has_chapters = self
+                .in_app
+                .as_ref()
+                .is_some_and(|session| !session.item.chapters.is_empty());
+            let back = if self.player_gear_visible() {
+                "in-app-chapters"
+            } else if cfg!(feature = "tizen") && has_chapters {
+                "in-app-quick-chapters"
+            } else {
+                "in-app-gear"
+            };
+            return self.in_app_focus(back);
         }
         let shortcuts = self.shortcuts_open;
         if shortcuts != self.focus_layers.shortcuts {
@@ -3518,7 +3587,15 @@ impl State {
         if playlist_picker != self.focus_layers.playlist_picker {
             self.focus_layers.playlist_picker = playlist_picker;
             if playlist_picker {
+                if self.overlay_return_focus.is_none() {
+                    self.overlay_return_focus = self.focused_key.clone();
+                }
                 return Some("playlist-picker-close".into());
+            }
+            if let Some(saved) = self.overlay_return_focus.take()
+                && crate::tv_focus::contains(self, &saved)
+            {
+                return Some(saved);
             }
             self.focus_first = true;
         }
@@ -3526,7 +3603,15 @@ impl State {
         if collection_picker != self.focus_layers.collection_picker {
             self.focus_layers.collection_picker = collection_picker;
             if collection_picker {
+                if self.overlay_return_focus.is_none() {
+                    self.overlay_return_focus = self.focused_key.clone();
+                }
                 return Some("collection-picker-close".into());
+            }
+            if let Some(saved) = self.overlay_return_focus.take()
+                && crate::tv_focus::contains(self, &saved)
+            {
+                return Some(saved);
             }
             self.focus_first = true;
         }
@@ -3534,7 +3619,15 @@ impl State {
         if playlist_create != self.focus_layers.playlist_create {
             self.focus_layers.playlist_create = playlist_create;
             if playlist_create {
+                if self.overlay_return_focus.is_none() {
+                    self.overlay_return_focus = self.focused_key.clone();
+                }
                 return Some("playlist-name-input".into());
+            }
+            if let Some(saved) = self.overlay_return_focus.take()
+                && crate::tv_focus::contains(self, &saved)
+            {
+                return Some(saved);
             }
             self.focus_first = true;
         }
@@ -3542,7 +3635,15 @@ impl State {
         if cast_picker != self.focus_layers.cast_picker {
             self.focus_layers.cast_picker = cast_picker;
             if cast_picker {
+                if self.overlay_return_focus.is_none() {
+                    self.overlay_return_focus = self.focused_key.clone();
+                }
                 return Some("cast-picker-close".into());
+            }
+            if let Some(saved) = self.overlay_return_focus.take()
+                && crate::tv_focus::contains(self, &saved)
+            {
+                return Some(saved);
             }
             self.focus_first = true;
         }
@@ -3550,7 +3651,13 @@ impl State {
         if preplay != self.focus_layers.preplay {
             self.focus_layers.preplay = preplay;
             if preplay {
+                self.overlay_return_focus = self.focused_key.clone();
                 return Some("preplay-play".into());
+            }
+            if let Some(saved) = self.overlay_return_focus.take()
+                && crate::tv_focus::contains(self, &saved)
+            {
+                return Some(saved);
             }
             self.focus_first = true;
         }
@@ -3576,7 +3683,12 @@ impl State {
             if quality {
                 return Some("quality-auto".into());
             }
-            return self.in_app_focus("in-app-quality");
+            let back = if self.player_gear_visible() {
+                "in-app-quality"
+            } else {
+                "in-app-gear"
+            };
+            return self.in_app_focus(back);
         }
         let sleep = self.in_app_sleep_open;
         if sleep != self.focus_layers.sleep {
@@ -3584,7 +3696,12 @@ impl State {
             if sleep {
                 return Some("sleep-off".into());
             }
-            return self.in_app_focus("in-app-sleep");
+            let back = if self.player_gear_visible() {
+                "in-app-sleep"
+            } else {
+                "in-app-gear"
+            };
+            return self.in_app_focus(back);
         }
         let goto = self.in_app_goto_open;
         if goto != self.focus_layers.goto {
@@ -3592,15 +3709,25 @@ impl State {
             if goto {
                 return Some("in-app-goto-input".into());
             }
-            return self.in_app_focus("in-app-goto");
+            let back = if self.player_gear_visible() {
+                "in-app-goto"
+            } else {
+                "in-app-gear"
+            };
+            return self.in_app_focus(back);
         }
         let queue = self.in_app_queue_open;
         if queue != self.focus_layers.queue {
             self.focus_layers.queue = queue;
             if queue {
-                return Some("in-app-queue-0".into());
+                return Some(format!("in-app-queue-{}", self.queue_at.min(11)));
             }
-            return self.in_app_focus("in-app-queue");
+            let back = if self.queue.len() > 1 {
+                "in-app-queue"
+            } else {
+                "in-app-gear"
+            };
+            return self.in_app_focus(back);
         }
         None
     }

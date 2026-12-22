@@ -2580,8 +2580,13 @@ fn cast_picker(s: &State, t: &tok::Theme) -> El {
                         .motion(crate::theme::motion::CONTROL)
                         .focusable(true)
                         .focus_visual(2.0)
+                        .label("Close")
                         .press_scale(0.96)
-                        .child(text("Esc").font(type_::caption()).color(t.text_secondary))
+                        .child(
+                            text(if s.big_screen { "Close" } else { "Esc" })
+                                .font(type_::caption())
+                                .color(t.text_secondary),
+                        )
                         .cursor(rune::Cursor::Pointer)
                         .on_press(|s: &mut State| s.close_cast_picker()),
                 ),

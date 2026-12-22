@@ -17,7 +17,7 @@ use super::sidebar;
 fn arrows_leave(input: El) -> El {
     input.on_input_key(|s: &mut State, key: &rune::KeyEvent, tx: &mut rune::Tx| {
         s.big_screen
-            && matches!(key.key, rune::Key::Up | rune::Key::Down)
+            && matches!(key.key, rune::Key::Up | rune::Key::Down | rune::Key::Left)
             && crate::tv_key(s, key, tx)
     })
 }
@@ -1181,6 +1181,8 @@ pub(super) fn settings_screen(s: &State) -> El {
                 .w_full()
                 .h(24.0)
                 .items_center()
+                .focusable(true)
+                .focus_visual(2.0)
                 .cursor(rune::Cursor::Pointer)
                 .label("Seerr API key")
                 .on_press(|s: &mut State| s.seerr.key.focused = true)
@@ -1194,6 +1196,9 @@ pub(super) fn settings_screen(s: &State) -> El {
                 .single_line()
                 .w_full()
                 .on_edit(|s: &mut State| &mut s.seerr.user)
+                .on_submit(|s: &mut State, _tx| {
+                    s.keyboard_enter_open("setting-seerr-user");
+                })
                 .color(t.text),
         );
         let seerr = col()

@@ -1185,6 +1185,12 @@ pub mod icon {
         view: 20.0,
         body: r#"<path d="M3 8h3l4-3v10l-4-3H3z" fill="currentColor"/><path d="M13 7.5a3.5 3.5 0 0 1 0 5M15 5.5a6 6 0 0 1 0 9" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/>"#,
     };
+    /// Closed-caption / subtitle speech box.
+    pub static SUBTITLES: Icon = Icon {
+        name: "runefin-subtitles",
+        view: 20.0,
+        body: r#"<rect x="2.5" y="4.5" width="15" height="11" rx="2" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M5.5 11.5h3.5M11 11.5h3.5M5.5 8.5h2M9.5 8.5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>"#,
+    };
     /// Four corners opening outward; fullscreen.
     pub static EXPAND: Icon = Icon {
         name: "runefin-expand",

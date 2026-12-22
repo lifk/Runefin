@@ -83,6 +83,8 @@ pub struct InAppSession {
     pub paused: bool,
     /// While the pointer is dragging the timeline, the position the scrub preview shows.
     pub scrub_ms: Option<i64>,
+    /// Deadline after which a remote scrub burst auto-commits without requiring OK/Enter.
+    pub scrub_commit_at: Option<Instant>,
     /// After a flushing seek the player's clock can keep reporting the pre-seek second for a
     /// frame or two. Hold the requested position until the clock reaches it, so the bar does
     /// not snap back and then jump forward again.
@@ -197,6 +199,8 @@ impl State {
         if panel != PlayerPanel::None {
             // Reading a panel must not race the idle timer.
             self.osd_hide_at = None;
+        } else if !self.player_gear_visible() && self.osd_visible {
+            self.osd_hide_at = Some(Instant::now() + self.osd_timeout());
         }
     }
 
@@ -229,6 +233,9 @@ impl State {
     pub fn close_player_gear(&mut self) {
         self.in_app_gear_open = false;
         self.in_app_gear_returns = false;
+        if self.osd_visible && !self.player_panel_open() {
+            self.osd_hide_at = Some(Instant::now() + self.osd_timeout());
+        }
     }
 
     pub fn close_player_panel(&mut self) {
@@ -1471,7 +1478,11 @@ impl State {
 
     pub fn close_in_app_subtitles_menu(&mut self) {
         self.in_app_subtitles.open = false;
+        self.in_app_subtitle_search.open = false;
         self.cancel_subtitle_sync();
+        if self.osd_visible && !self.player_gear_visible() {
+            self.osd_hide_at = Some(Instant::now() + self.osd_timeout());
+        }
     }
 
     /// Align the selected track to the film's own audio: decode a few minutes of the file's
@@ -1634,9 +1645,12 @@ impl State {
             session.position_ms = target;
             session.seek_hold = Some((target, Instant::now()));
             session.scrub_ms = None;
+            session.scrub_commit_at = None;
         }
         self.send_in_app_progress(true);
-        self.osd_hide_at = None;
+        if !self.player_panel_open() && !self.player_gear_visible() {
+            self.osd_hide_at = Some(Instant::now() + self.osd_timeout());
+        }
     }
 
     /// Step back one episode without leaving the player. The neighbour list is loaded beside
@@ -1784,7 +1798,7 @@ impl State {
                 // The remote has no pointer to find the bar: a fresh player starts with the
                 // timeline focused, not with the page behind the picture.
                 self.osd_focus_pending = true;
-                self.osd_hide_at = Some(Instant::now() + Duration::from_secs(3));
+                self.osd_hide_at = Some(Instant::now() + self.osd_timeout());
                 self.in_app_minimized = false;
                 if pending.rewound > 0 {
                     self.show_toast(format!("Rewound {} s.", pending.rewound / 1_000));
@@ -1799,6 +1813,7 @@ impl State {
                     duration_ms: pending.item.runtime_ms(),
                     paused: pending.paused,
                     scrub_ms: None,
+                    scrub_commit_at: None,
                     seek_hold: None,
                     skipped_segments: std::collections::HashSet::new(),
                     last_report: Instant::now(),
@@ -1896,6 +1911,16 @@ impl State {
         }
         if !end_card {
             self.in_app_next_focus = 0;
+        }
+        // Auto-commit a remote scrub burst once the viewer stops tapping Left/Right.
+        if self
+            .in_app
+            .as_ref()
+            .and_then(|session| session.scrub_commit_at)
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            self.commit_in_app_scrub();
+            changed = true;
         }
         if self.in_app.is_some()
             && self.osd_visible
@@ -2203,11 +2228,18 @@ impl State {
         }
     }
 
+    /// Time remaining until a remote scrub preview auto-commits, if one is pending.
+    pub fn scrub_commit_delay(&self) -> Option<Duration> {
+        let deadline = self.in_app.as_ref()?.scrub_commit_at?;
+        Some(deadline.saturating_duration_since(Instant::now()))
+    }
+
     /// Dismiss the player controls immediately (for example on Back from a TV remote).
     pub fn hide_in_app_osd(&mut self) {
         self.clear_in_app_hover();
         if let Some(session) = &mut self.in_app {
             session.scrub_ms = None;
+            session.scrub_commit_at = None;
         }
         self.osd_visible = false;
         self.osd_hide_at = None;
@@ -2223,6 +2255,7 @@ impl State {
             self.clear_in_app_hover();
             if let Some(session) = &mut self.in_app {
                 session.scrub_ms = None;
+                session.scrub_commit_at = None;
             }
             self.osd_hide_at = Some(Instant::now() + self.osd_timeout());
         }
@@ -2427,12 +2460,12 @@ impl State {
     /// Playbin addresses audio tracks by their order in the file. The menu uses the same
     /// ordinal, so a language picked there is the one GStreamer switches to.
     pub fn select_in_app_audio(&mut self, ordinal: i32) {
-        self.show_in_app_osd();
         self.in_app_audio_open = false;
         self.in_app_video = None;
         self.in_app_container = None;
         self.in_app_stats = false;
         self.in_app_audio_chosen = true;
+        self.show_in_app_osd();
         // An `HtmlVideoElement` cannot switch an embedded track. Ask the server for the same
         // item with the chosen track and come back at the same position; the OSD stays open
         // through the restart.
@@ -2482,7 +2515,7 @@ impl State {
             session.paused = false;
             self.in_app_play_since = Instant::now();
             self.osd_visible = true;
-            self.osd_hide_at = Some(Instant::now() + Duration::from_secs(3));
+            self.osd_hide_at = Some(Instant::now() + self.osd_timeout());
         }
         self.in_app_run_episodes = 0;
     }
@@ -2526,9 +2559,12 @@ impl State {
             session.position_ms = target;
             session.seek_hold = Some((target, Instant::now()));
             session.scrub_ms = None;
+            session.scrub_commit_at = None;
         }
         self.send_in_app_progress(true);
-        self.osd_hide_at = None;
+        if !self.player_panel_open() && !self.player_gear_visible() {
+            self.osd_hide_at = Some(Instant::now() + self.osd_timeout());
+        }
     }
 
     pub fn seek_in_app(&mut self, delta_ms: i64) {
@@ -2578,6 +2614,7 @@ impl State {
             let x =
                 (session.position_ms as f32 / duration).clamp(0.0, 1.0) * self.in_app_seek_width;
             self.hover_in_app_seek(x);
+            self.osd_hide_at = Some(Instant::now() + self.osd_timeout());
         }
     }
 
@@ -2706,8 +2743,9 @@ impl State {
         self.ensure_trickplay_tile(&item, target);
     }
 
-    /// A TV remote's timeline scrub: move the preview one step without seeking. OK commits it,
-    /// so the picture jumps once instead of once per press.
+    /// A TV remote's timeline scrub: move the preview one step without seeking. Stops tapping
+    /// auto-commit after ~700 ms (or immediately on OK), so the picture jumps once instead of
+    /// once per press.
     pub fn scrub_in_app_step(&mut self, forward: bool) {
         let step = self.seek_step_ms;
         let Some(session) = &self.in_app else {
@@ -2717,10 +2755,16 @@ impl State {
         let from = session.scrub_ms.unwrap_or(session.position_ms);
         let target = (from + if forward { step } else { -step }).clamp(0, duration);
         self.preview_in_app_at(target);
+        if let Some(session) = &mut self.in_app {
+            session.scrub_commit_at = Some(Instant::now() + Duration::from_millis(700));
+        }
     }
 
     /// Commit the timeline's preview; with no preview up, OK is play/pause.
     pub fn commit_in_app_scrub(&mut self) {
+        if let Some(session) = &mut self.in_app {
+            session.scrub_commit_at = None;
+        }
         let Some(target) = self.in_app.as_ref().and_then(|session| session.scrub_ms) else {
             self.toggle_in_app_pause();
             return;
@@ -2735,6 +2779,7 @@ impl State {
     pub fn finish_in_app_scrub(&mut self, fraction: f32, cancelled: bool) {
         if let Some(session) = &mut self.in_app {
             session.scrub_ms = None;
+            session.scrub_commit_at = None;
         }
         if !cancelled {
             let target = self.in_app.as_ref().map_or(0, |session| {
@@ -2743,7 +2788,7 @@ impl State {
             });
             #[cfg(target_arch = "wasm32")]
             if self.restart_transcode_for_seek(target) {
-                self.osd_hide_at = Some(Instant::now() + Duration::from_secs(3));
+                self.osd_hide_at = Some(Instant::now() + self.osd_timeout());
                 return;
             }
             if let Some(session) = &mut self.in_app {
@@ -2752,7 +2797,7 @@ impl State {
                 session.seek_hold = Some((target, Instant::now()));
             }
         }
-        self.osd_hide_at = Some(Instant::now() + Duration::from_secs(3));
+        self.osd_hide_at = Some(Instant::now() + self.osd_timeout());
         self.send_in_app_progress(true);
     }
 

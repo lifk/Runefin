@@ -40,6 +40,7 @@ pub(super) fn search_screen(s: &State) -> El {
                     // Rune keeps a field that still asks for focus; the text edit's own flag
                     // has to follow the runtime focus out.
                     s.search.query.focused = false;
+                    s.note_focus(target.clone());
                     tx.focus(target, true);
                 }
                 true
@@ -159,7 +160,11 @@ pub(super) fn search_screen(s: &State) -> El {
             .items_start()
             .child(text("Find something to watch").font(type_::section()).color(t.text))
             .child(
-                text("Search by title, actor, or genre. Ctrl+K searches everything; Ctrl+F stays in this library.")
+                text(if s.big_screen {
+                    "Search by title, actor, or genre."
+                } else {
+                    "Search by title, actor, or genre. Ctrl+K searches everything; Ctrl+F stays in this library."
+                })
                     .key("search-hint")
                     .font(type_::meta())
                     .color(t.text_secondary),

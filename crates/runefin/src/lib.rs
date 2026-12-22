@@ -467,9 +467,19 @@ fn poll(s: &mut State, _clock: f64, tx: &mut Tx) -> bool {
     if s.trickplay_pending() {
         tx.wake_after(std::time::Duration::from_millis(40));
     }
+    if let Some(delay) = s.scrub_commit_delay() {
+        tx.wake_after(delay.max(std::time::Duration::from_millis(16)));
+    }
     if let Some(key) = s.take_focus_key() {
         s.note_focus(key.clone());
-        tx.focus(key, true);
+        tx.focus(key.clone(), true);
+        if !tv_focus::in_sidebar(s, &key)
+            && !(s.in_app.is_some() && !s.in_app_minimized)
+            && !s.home_rails_open
+            && !s.cast_picker_open
+        {
+            tx.scroll_into_view(key);
+        }
         changed = true;
     }
     // The keyboard opens on the field's focus edge, then takes focus itself. The focus
@@ -557,15 +567,30 @@ fn trace_slow_poll(took: std::time::Duration) {
 /// capture-phase preview can. Only the connect card needs this today: Left/Right stay the
 /// field's caret and Enter opens the keyboard.
 fn tv_key_preview(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.keyboard.open || !s.big_screen || s.is_signed_in() {
+    if s.keyboard.open {
+        return false;
+    }
+    // On TV remotes (e.g. Samsung Tizen), dedicated Play/Pause arrives as Space (`Key::Text(" ")`).
+    // Intercept it in capture phase during active playback so pressing Play/Pause never activates
+    // whichever OSD button happens to be focused (like "← Back" stopping the movie).
+    if cfg!(feature = "tizen")
+        && s.in_app.is_some()
+        && !s.in_app_minimized
+        && !s.still_watching_open
+        && s.resume_conflict.is_none()
+        && !s.in_app_goto_open
+        && matches!(&key.key, Key::Text(text) if text == " ")
+        && !tx.focused().is_some_and(tv_input::is_text_field)
+    {
+        s.toggle_in_app_pause();
+        return true;
+    }
+    if !s.big_screen {
         return false;
     }
     let Some(action) = tv_input::action(key) else {
         return false;
     };
-    if !matches!(action, tv_input::TvAction::Up | tv_input::TvAction::Down) {
-        return false;
-    }
     let focused = tx
         .focused()
         .map(str::to_owned)
@@ -576,9 +601,27 @@ fn tv_key_preview(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if !tv_input::is_text_field(&focused) {
         return false;
     }
+    // On the connect screen, Up/Down move between fields. On signed-in TV screens, Left/Right
+    // out of an empty text field (e.g. search-input, library-search, settings-search) steps to
+    // the sidebar or adjacent controls instead of being swallowed by Rune's text editor.
+    let allow = if !s.is_signed_in() {
+        matches!(action, tv_input::TvAction::Up | tv_input::TvAction::Down)
+    } else {
+        matches!(action, tv_input::TvAction::Left | tv_input::TvAction::Right)
+            && crate::state::TextTarget::from_key(&focused)
+                .is_some_and(|target| target.edit(s).text.is_empty())
+    };
+    if !allow {
+        return false;
+    }
     let Some(target) = tv_focus::step(s, Some(&focused), action) else {
         return false;
     };
+    if focused == "search-input" {
+        s.search.query.focused = false;
+    } else if focused == "library-search" {
+        s.library_search.focused = false;
+    }
     s.note_focus(target.clone());
     tx.focus(target, true);
     true
@@ -795,24 +838,43 @@ fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if key.key == Key::Escape
         && let Some(overlay) = s.top_overlay()
     {
-        if matches!(
+        let keep_osd = matches!(
             overlay,
             crate::overlay::Overlay::SubtitleSearch
                 | crate::overlay::Overlay::PlayerPanel
                 | crate::overlay::Overlay::PlayerGear
                 | crate::overlay::Overlay::PlayerStats
-        ) {
+        );
+        s.close_overlay(overlay);
+        if keep_osd {
+            // Re-arm the OSD auto-hide timer AFTER the panel closes (otherwise
+            // `show_in_app_osd` still sees the panel open and leaves `osd_hide_at = None`).
             s.show_in_app_osd();
         }
-        s.close_overlay(overlay);
         return true;
     }
-    if key.key == Key::ContextMenu && s.in_app.is_some() && !s.in_app_minimized {
+    if key.key == Key::ContextMenu
+        && s.in_app.is_some()
+        && !s.in_app_minimized
+        && !s.still_watching_open
+        && s.resume_conflict.is_none()
+    {
         // A controller's Start: the player's gear, the one menu the couch needs.
         s.toggle_in_app_gear();
         return true;
     }
-    if s.in_app.is_some() && !s.in_app_minimized {
+    if s.in_app.is_some()
+        && !s.in_app_minimized
+        && !s.still_watching_open
+        && s.resume_conflict.is_none()
+    {
+        // While a player panel is open, never let unhandled D-pad arrows fall through and
+        // seek or adjust volume behind the menu.
+        if (s.player_panel_open() || s.player_gear_visible())
+            && matches!(key.key, Key::Left | Key::Right | Key::Up | Key::Down)
+        {
+            return true;
+        }
         s.show_in_app_osd();
         match &key.key {
             // A CEC remote's OK arrives as Return. With nothing focused it is the play/pause
@@ -833,11 +895,19 @@ fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
                 return true;
             }
             Key::Left => {
-                s.seek_in_app_step(false);
+                if s.big_screen {
+                    s.scrub_in_app_step(false);
+                } else {
+                    s.seek_in_app_step(false);
+                }
                 return true;
             }
             Key::Right => {
-                s.seek_in_app_step(true);
+                if s.big_screen {
+                    s.scrub_in_app_step(true);
+                } else {
+                    s.seek_in_app_step(true);
+                }
                 return true;
             }
             Key::PageUp => {
@@ -944,21 +1014,30 @@ fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.toggle_shortcuts();
         return true;
     }
-    // On the couch, Back out of Home's content lands on the rail rather than nowhere.
-    if key.key == Key::Escape
-        && s.big_screen
-        && s.route == Route::Home
-        && matches!(s.step, Step::Ready { .. })
-    {
-        tx.focus("nav-home", true);
-        return true;
-    }
     if key.key != Key::Escape {
         return false;
     }
+    if !s.is_signed_in() && s.quick.is_some() {
+        s.cancel_quick_connect();
+        return true;
+    }
     if s.in_app.is_some() && !s.in_app_minimized {
+        if s.resume_conflict.is_some() {
+            s.resume_from_server();
+            return true;
+        }
+        if s.still_watching_open {
+            s.still_watching_stop();
+            return true;
+        }
         // Cancelling an active timeline scrub never exits the movie.
         if s.cancel_in_app_scrub() {
+            return true;
+        }
+        // Dismiss the Up Next end-card instead of hiding OSD (which poll_in_app would
+        // immediately re-open while eligible).
+        if s.next_up_eligible() && !s.player_panel_open() && !s.player_gear_visible() {
+            s.dismiss_in_app_next();
             return true;
         }
         // On Tizen TV, the first Back press dismisses the visible OSD (like Netflix/Apple TV+)
@@ -973,6 +1052,40 @@ fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if s.playback.is_some() || s.launching {
         s.stop_playback();
         return true;
+    }
+    // On the couch, Back out of Home's content lands on the rail rather than nowhere.
+    // Must run AFTER player Back handling so playback launched from Home isn't trapped!
+    if s.big_screen && s.route == Route::Home && matches!(s.step, Step::Ready { .. }) {
+        s.note_focus("nav-home".into());
+        s.nav_col = None;
+        tx.focus("nav-home", true);
+        return true;
+    }
+    if matches!(&s.route, Route::Library { .. }) {
+        if let Some(lib) = &mut s.library {
+            if lib.studios_open || lib.tags_open {
+                lib.studios_open = false;
+                lib.tags_open = false;
+                return true;
+            }
+            if lib.filters_open {
+                lib.filters_open = false;
+                return true;
+            }
+            if lib.genres_open {
+                lib.genres_open = false;
+                return true;
+            }
+            if lib.attention_open {
+                lib.attention_open = false;
+                return true;
+            }
+        }
+        if s.library_selecting {
+            s.library_selecting = false;
+            s.library_selected.clear();
+            return true;
+        }
     }
     if matches!(&s.route, Route::Search { .. }) {
         s.close_search();
@@ -10045,7 +10158,7 @@ mod tv_reach_tests {
         rt.frame(0.032);
         rt.update(|_, tx| tx.focus("detail-cast-mara-ellison", true));
         rt.frame(0.048);
-        for step in 0..3 {
+        for step in 0..4 {
             rt.key(KeyEvent {
                 key: Key::Up,
                 mods: Default::default(),

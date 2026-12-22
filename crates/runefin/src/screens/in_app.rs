@@ -308,7 +308,7 @@ fn goto_panel(s: &State, t: &tok::Theme) -> El {
                 .padding(16.0)
                 .gap(10.0)
                 .radius(12.0)
-                .focus_group()
+                .directional_focus()
                 .fill(t.card)
                 .outline(1.0, 0.0, t.card_border)
                 .child(text("Go to time").font(type_::section()).color(t.text))
@@ -473,8 +473,10 @@ fn sleep_panel(s: &State, t: &tok::Theme) -> El {
     ] {
         let on = if key == "sleep-end" {
             s.sleep_end_of_episode
+        } else if key == "sleep-off" {
+            !s.sleep_end_of_episode && s.sleep_deadline.is_none()
         } else {
-            s.sleep_deadline.is_some() && minutes.is_some()
+            false
         };
         options = options.child(
             el().key(key)
@@ -520,7 +522,7 @@ fn sleep_panel(s: &State, t: &tok::Theme) -> El {
                 .padding(6.0)
                 .gap(2.0)
                 .radius(10.0)
-                .focus_group()
+                .directional_focus()
                 .fill(t.card)
                 .outline(1.0, 0.0, t.card_border)
                 .t_shadow(0.0, 16.0, Color::BLACK.alpha(0.45))
@@ -1139,7 +1141,7 @@ fn audio_panel(s: &State, t: &tok::Theme) -> El {
         .padding(16.0)
         .gap(6.0)
         .radius(14.0)
-        .focus_group()
+        .directional_focus()
         .child(text("Audio").font(type_::section()).color(t.text));
     if s.in_app_audio_tracks.is_empty() {
         panel = panel.child(
@@ -1147,6 +1149,15 @@ fn audio_panel(s: &State, t: &tok::Theme) -> El {
                 .font(type_::meta())
                 .color(t.text_secondary),
         );
+        if cfg!(feature = "tizen") {
+            panel = panel.child(choice_row(
+                "Close",
+                "audio-close",
+                false,
+                t,
+                |s: &mut State| s.close_in_app_audio_menu(),
+            ));
+        }
     }
     for track in &s.in_app_audio_tracks {
         let ordinal = track.ordinal;
@@ -1158,49 +1169,51 @@ fn audio_panel(s: &State, t: &tok::Theme) -> El {
             move |s: &mut State| s.select_in_app_audio(ordinal),
         ));
     }
-    panel = panel
-        .child(el().h(6.0))
-        .child(choice_row(
-            "Downmix to stereo",
-            "audio-downmix",
-            s.downmix_stereo,
-            t,
-            |s: &mut State| s.toggle_downmix(),
-        ))
-        .child(choice_row(
-            &format!("Sound: {}", s.audio_mode.label()),
-            "audio-mode",
-            s.audio_mode != crate::config::AudioMode::Off,
-            t,
-            |s: &mut State| s.cycle_audio_mode(),
-        ))
-        .child(
-            row()
-                .w_full()
-                .h(34.0)
-                .items_center()
-                .gap(8.0)
-                .child(
-                    text("Audio delay")
-                        .font(type_::label())
-                        .color(t.text)
-                        .grow(1.0),
-                )
-                .child(queue_control("−", "audio-delay-down".into(), t, |s| {
-                    s.adjust_audio_delay(-25)
-                }))
-                .child(
-                    text(format!("{} ms", s.audio_delay_ms))
-                        .key("audio-delay-value")
-                        .font(type_::mono_caption())
-                        .color(t.text_secondary)
-                        .w(64.0)
-                        .center(),
-                )
-                .child(queue_control("+", "audio-delay-up".into(), t, |s| {
-                    s.adjust_audio_delay(25)
-                })),
-        );
+    if !cfg!(feature = "tizen") {
+        panel = panel
+            .child(el().h(6.0))
+            .child(choice_row(
+                "Downmix to stereo",
+                "audio-downmix",
+                s.downmix_stereo,
+                t,
+                |s: &mut State| s.toggle_downmix(),
+            ))
+            .child(choice_row(
+                &format!("Sound: {}", s.audio_mode.label()),
+                "audio-mode",
+                s.audio_mode != crate::config::AudioMode::Off,
+                t,
+                |s: &mut State| s.cycle_audio_mode(),
+            ))
+            .child(
+                row()
+                    .w_full()
+                    .h(34.0)
+                    .items_center()
+                    .gap(8.0)
+                    .child(
+                        text("Audio delay")
+                            .font(type_::label())
+                            .color(t.text)
+                            .grow(1.0),
+                    )
+                    .child(queue_control("−", "audio-delay-down".into(), t, |s| {
+                        s.adjust_audio_delay(-25)
+                    }))
+                    .child(
+                        text(format!("{} ms", s.audio_delay_ms))
+                            .key("audio-delay-value")
+                            .font(type_::mono_caption())
+                            .color(t.text_secondary)
+                            .w(64.0)
+                            .center(),
+                    )
+                    .child(queue_control("+", "audio-delay-up".into(), t, |s| {
+                        s.adjust_audio_delay(25)
+                    })),
+            );
+    }
     el().key("in-app-audio-layer")
         .absolute(0.0, 0.0)
         .w_full()
@@ -1522,7 +1535,7 @@ fn subtitle_tracks_panel(s: &State, t: &tok::Theme) -> El {
         .padding(16.0)
         .gap(6.0)
         .radius(14.0)
-        .focus_group();
+        .directional_focus();
     panel = panel.child(
         row()
             .w_full()
@@ -1719,7 +1732,7 @@ fn subtitle_tracks_panel(s: &State, t: &tok::Theme) -> El {
     // Aligning the cues to the film's own sound. Hidden for a bitmap track (its cues are
     // pictures the server times) and for anything live, where there is no file to listen to.
     let live = s.in_app.as_ref().is_some_and(|session| session.live);
-    if !live && !subs.cues.is_empty() && subs.image.is_none() {
+    if !cfg!(feature = "tizen") && !live && !subs.cues.is_empty() && subs.image.is_none() {
         let status = if subs.syncing {
             let seconds = s
                 .subtitle_sync_progress
@@ -2966,31 +2979,38 @@ fn timeline_row(
         .child(el().grow(1.0));
     if cfg!(feature = "tizen") {
         // On TV, volume/mute belong to the TV remote and the app is always fullscreen.
-        // Surface Netflix-style 1-click Audio, Subtitles, Chapters, and Settings directly.
+        // Surface Netflix / Apple TV+ style 1-click icon controls directly on the bar.
         let mut r = row_el
-            .child(osd_pill(
+            .child(osd_icon_btn(
+                &theme::icon::VOLUME_HIGH,
                 "Audio",
                 "in-app-quick-audio",
                 t,
                 |s: &mut State| s.toggle_in_app_audio_menu(),
             ))
-            .child(osd_pill(
+            .child(osd_icon_btn(
+                &theme::icon::SUBTITLES,
                 "Subtitles",
                 "in-app-quick-subtitles",
                 t,
                 |s: &mut State| s.toggle_in_app_subtitles_menu(),
             ));
         if !session.item.chapters.is_empty() {
-            r = r.child(osd_pill(
+            r = r.child(osd_icon_btn(
+                &theme::icon::LIST,
                 "Chapters",
                 "in-app-quick-chapters",
                 t,
                 |s: &mut State| s.toggle_in_app_chapters(),
             ));
         }
-        r.child(osd_pill("Settings", "in-app-gear", t, |s: &mut State| {
-            s.toggle_in_app_gear()
-        }))
+        r.child(osd_icon_btn(
+            &theme::icon::SETTINGS,
+            "Settings",
+            "in-app-gear",
+            t,
+            |s: &mut State| s.toggle_in_app_gear(),
+        ))
     } else {
         row_el
             .child(volume_slider(s, t))
@@ -3307,7 +3327,9 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
     };
     // The full path (with P010/PQ) is in the statistics overlay; the row keeps the short form
     // so it cannot push past the sheet's edge.
-    let sink = if session.player.path_label().starts_with("DMA-BUF") {
+    let sink = if cfg!(feature = "tizen") {
+        "AVPlay".to_string()
+    } else if session.player.path_label().starts_with("DMA-BUF") {
         "DMA-BUF".to_string()
     } else {
         "CPU".to_string()
@@ -3317,7 +3339,6 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
         .w_full()
         .flex_wrap()
         .gap(if s.big_screen { 8.0 } else { 3.0 })
-        .directional_focus()
         .child(gear_heading("Tracks", t))
         .child(gear_row_menu(
             "Subtitles",
@@ -3355,7 +3376,7 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
             s.cycle_loop()
         }))
         .child(gear_heading("Navigate", t))
-        .children((session.item.chapters.len() >= 2).then(|| {
+        .children((!session.item.chapters.is_empty()).then(|| {
             gear_row_menu("Chapters", "", "in-app-chapters", t, |s| {
                 s.toggle_in_app_chapters()
             })
@@ -3365,16 +3386,24 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
         }))
         .children(
             (s.queue_previous_available() || s.in_app_prev.is_some()).then(|| {
-                gear_row("Previous episode", "P", "in-app-prev-episode", t, |s| {
-                    s.play_in_app_previous()
-                })
+                gear_row(
+                    "Previous episode",
+                    if s.big_screen { "" } else { "P" },
+                    "in-app-prev-episode",
+                    t,
+                    |s| s.play_in_app_previous(),
+                )
             }),
         )
         .children(
             (s.queue_next_available() || s.in_app_next.is_some()).then(|| {
-                gear_row("Next episode", "N", "in-app-next-episode", t, |s| {
-                    s.play_in_app_next_episode()
-                })
+                gear_row(
+                    "Next episode",
+                    if s.big_screen { "" } else { "N" },
+                    "in-app-next-episode",
+                    t,
+                    |s| s.play_in_app_next_episode(),
+                )
             }),
         )
         .child(gear_heading("This device", t))
@@ -3395,9 +3424,11 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
                 s.toggle_in_app_stats();
             },
         ))
-        .child(gear_row("Minimize", "", "in-app-minimize", t, |s| {
-            s.close_player_gear();
-            s.minimize_in_app();
+        .children((!cfg!(feature = "tizen")).then(|| {
+            gear_row("Minimize", "", "in-app-minimize", t, |s| {
+                s.close_player_gear();
+                s.minimize_in_app();
+            })
         }));
 
     let mut menu = col().key("in-app-gear-menu");
@@ -3443,7 +3474,7 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
         .padding(if s.big_screen { 18.0 } else { 10.0 })
         .gap(if s.big_screen { 10.0 } else { 6.0 })
         .radius(if s.big_screen { 16.0 } else { 12.0 })
-        .focus_group()
+        .directional_focus()
         .child(
             row()
                 .w_full()
@@ -3461,9 +3492,9 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
         .child(rows)
         .child(
             text(if cfg!(feature = "tizen") {
-                "OK pause · ←/→ seek · Back close"
+                "OK select · Back close"
             } else if s.big_screen {
-                "A pause · ←/→ seek · B close"
+                "A select · B close"
             } else {
                 "Space pause · ←/→ seek · Esc close"
             })
@@ -3559,26 +3590,30 @@ fn icon_control(
     btn
 }
 
-/// Sleek borderless capsule pill for the TV player bottom bar (Netflix / Apple TV+ style).
-fn osd_pill(label: &str, key: &str, t: &tok::Theme, on: impl Fn(&mut State) + 'static) -> El {
+/// Sleek borderless circular icon button for the TV player bottom bar (Netflix / Apple TV+ style).
+fn osd_icon_btn(
+    glyph: &'static Icon,
+    label: &str,
+    key: &str,
+    t: &tok::Theme,
+    on: impl Fn(&mut State) + 'static,
+) -> El {
     let mut btn = el()
         .key(key)
         .role("button")
-        .h(40.0)
-        .px(16.0)
-        .radius(20.0)
+        .label(label)
+        .help(label)
+        .w(42.0)
+        .h(42.0)
+        .radius(21.0)
         .center()
         .fill(Color::TRANSPARENT)
         .hover(t.hover)
         .focus_fill(Color::WHITE.alpha(0.16))
         .focusable(true)
         .focus_ring(2.0, 1.0, Color::WHITE.alpha(0.9))
-        .press_scale(0.96)
-        .child(
-            text(label)
-                .font(type_::label())
-                .color(Color::WHITE.alpha(0.92)),
-        )
+        .press_scale(0.94)
+        .child(icon(glyph, 20.0).color(Color::WHITE.alpha(0.92)))
         .cursor(rune::Cursor::Pointer)
         .on_press(move |s: &mut State| on(s));
     if !cfg!(feature = "tizen") {

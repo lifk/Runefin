@@ -175,11 +175,14 @@ impl State {
     /// action rather than one that always fails (Tizen 9's engine). This is a build capability,
     /// not `task::can_wait`, which is false in a view even on a JSPI build.
     pub fn downloads_supported(&self) -> bool {
-        #[cfg(all(target_arch = "wasm32", not(feature = "jspi")))]
+        #[cfg(any(feature = "tizen", all(target_arch = "wasm32", not(feature = "jspi"))))]
         {
             false
         }
-        #[cfg(any(not(target_arch = "wasm32"), feature = "jspi"))]
+        #[cfg(all(
+            not(feature = "tizen"),
+            any(not(target_arch = "wasm32"), feature = "jspi")
+        ))]
         {
             true
         }
