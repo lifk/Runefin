@@ -1985,16 +1985,30 @@ fn in_app_zones(s: &State) -> Vec<Zone> {
     if s.queue.len() > 1 {
         control_keys.push("in-app-queue".into());
     }
-    control_keys.extend(
-        [
-            "in-app-volume-slider",
-            "in-app-mute",
-            "in-app-fullscreen",
-            "in-app-gear",
-        ]
-        .into_iter()
-        .map(String::from),
-    );
+    if cfg!(feature = "tizen") {
+        // On TV, volume/mute belong to the TV remote and the app is always fullscreen.
+        // Surface Netflix-style 1-click Audio, Subtitles, Chapters, and Settings directly.
+        control_keys.push("in-app-quick-audio".into());
+        control_keys.push("in-app-quick-subtitles".into());
+        if s.in_app
+            .as_ref()
+            .is_some_and(|session| !session.item.chapters.is_empty())
+        {
+            control_keys.push("in-app-quick-chapters".into());
+        }
+        control_keys.push("in-app-gear".into());
+    } else {
+        control_keys.extend(
+            [
+                "in-app-volume-slider",
+                "in-app-mute",
+                "in-app-fullscreen",
+                "in-app-gear",
+            ]
+            .into_iter()
+            .map(String::from),
+        );
+    }
     zones.push(Zone {
         keys: control_keys,
         columns: 0,

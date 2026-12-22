@@ -1351,7 +1351,8 @@ fn queue_control(
     t: &tok::Theme,
     on: impl Fn(&mut State) + 'static,
 ) -> El {
-    el().key(key)
+    let mut btn = el()
+        .key(key)
         .role("button")
         .w(26.0)
         .h(26.0)
@@ -1359,7 +1360,7 @@ fn queue_control(
         .center()
         .fill(t.bg)
         .hover(t.hover)
-        .motion(crate::theme::motion::CONTROL)
+        .focus_fill(Color::WHITE.alpha(0.22))
         .focusable(true)
         .focus_visual(2.0)
         .press_scale(0.94)
@@ -1369,7 +1370,11 @@ fn queue_control(
                 .color(t.text_secondary),
         )
         .cursor(rune::Cursor::Pointer)
-        .on_press(on)
+        .on_press(on);
+    if !cfg!(feature = "tizen") {
+        btn = btn.motion(crate::theme::motion::CONTROL);
+    }
+    btn
 }
 
 fn queue_panel(s: &State, t: &tok::Theme) -> El {
@@ -2016,21 +2021,27 @@ fn choice_row(
     t: &tok::Theme,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
+    let big = crate::theme::is_big_screen();
     row()
         .key(key)
         .role("button")
         .w_full()
-        .h(34.0)
+        .h(if big { 40.0 } else { 34.0 })
         .px(10.0)
         .radius(8.0)
         .items_center()
         .gap(8.0)
         .fill(if selected {
-            theme::FOCUS.alpha(0.12)
+            theme::FOCUS.alpha(0.16)
         } else {
             Color::TRANSPARENT
         })
         .hover(t.hover)
+        .focus_fill(if big {
+            Color::WHITE.alpha(0.20)
+        } else {
+            t.hover
+        })
         .focusable(true)
         .focus_visual(2.0)
         .press_scale(0.98)
@@ -2767,7 +2778,7 @@ fn seek_bar(s: &State, session: &crate::state::InAppSession, progress: f32, t: &
         4.0
     };
     let knob = if focused {
-        20.0
+        22.0
     } else if big {
         16.0
     } else {
@@ -2781,7 +2792,7 @@ fn seek_bar(s: &State, session: &crate::state::InAppSession, progress: f32, t: &
         .scrub_ms
         .unwrap_or(session.position_ms)
         .clamp(0, duration_ms.max(0));
-    let bar = el()
+    let mut bar = el()
         .key("in-app-seek")
         .role("slider")
         .label("Seek")
@@ -2799,7 +2810,17 @@ fn seek_bar(s: &State, session: &crate::state::InAppSession, progress: f32, t: &
         .w_full()
         .h(24.0)
         .focusable(true)
-        .cursor(rune::Cursor::Grab)
+        .cursor(rune::Cursor::Grab);
+    if focused {
+        // Make timeline focus unmistakable from the couch: a crisp bright halo around the bar
+        // in addition to the enlarged ringed knob.
+        bar = bar.radius(12.0).fill(Color::WHITE.alpha(0.10)).outline(
+            2.0,
+            0.0,
+            Color::WHITE.alpha(0.85),
+        );
+    }
+    let bar = bar
         .on_layout_tx(|s: &mut State, rect: [f32; 4], tx: &mut rune::Tx| {
             // The knob is placed from the last measured width. Without a settle the first
             // OSD frame drew it at zero, at the left edge.
@@ -2876,7 +2897,7 @@ fn seek_bar(s: &State, session: &crate::state::InAppSession, progress: f32, t: &
                 .h(knob)
                 .radius(knob / 2.0)
                 .fill(Color::WHITE)
-                .outline(if focused { 2.5 } else { 0.0 }, 0.0, crate::theme::accent())
+                .outline(if focused { 3.0 } else { 0.0 }, 0.0, crate::theme::accent())
                 .t_shadow(
                     0.0,
                     if focused { 8.0 } else { 3.0 },
@@ -2919,7 +2940,7 @@ fn timeline_row(
         )
         .help("This run's items")
     });
-    row()
+    let row_el = row()
         .key("in-app-timeline-row")
         .w_full()
         .items_center()
@@ -2951,41 +2972,71 @@ fn timeline_row(
             .font(type_::mono_caption())
             .color(Color::WHITE.alpha(0.72))
         }))
-        .child(el().grow(1.0))
-        .child(volume_slider(s, t))
-        .child(icon_control(
-            if session.player.is_muted() {
-                &theme::icon::MUTE
-            } else {
-                &theme::icon::VOLUME_HIGH
-            },
-            mute_label,
-            "in-app-mute",
-            t,
-            |s: &mut State| s.toggle_in_app_mute(),
-        ))
-        .child(icon_control(
-            if s.fullscreen {
-                &theme::icon::COLLAPSE
-            } else {
-                &theme::icon::EXPAND
-            },
-            if s.fullscreen {
-                "Windowed"
-            } else {
-                "Fullscreen"
-            },
-            "in-app-fullscreen",
-            t,
-            |s: &mut State| s.toggle_fullscreen(),
-        ))
-        .child(icon_control(
-            &theme::icon::TUNE,
-            "Player settings",
-            "in-app-gear",
-            t,
-            |s: &mut State| s.toggle_in_app_gear(),
-        ))
+        .child(el().grow(1.0));
+    if cfg!(feature = "tizen") {
+        // On TV, volume/mute belong to the TV remote and the app is always fullscreen.
+        // Surface Netflix-style 1-click Audio, Subtitles, Chapters, and Settings directly.
+        let mut r = row_el
+            .child(control(
+                "Audio",
+                "in-app-quick-audio",
+                t,
+                |s: &mut State| s.toggle_in_app_audio_menu(),
+            ))
+            .child(control(
+                "Subtitles",
+                "in-app-quick-subtitles",
+                t,
+                |s: &mut State| s.toggle_in_app_subtitles_menu(),
+            ));
+        if !session.item.chapters.is_empty() {
+            r = r.child(control(
+                "Chapters",
+                "in-app-quick-chapters",
+                t,
+                |s: &mut State| s.toggle_in_app_chapters(),
+            ));
+        }
+        r.child(control("Settings", "in-app-gear", t, |s: &mut State| {
+            s.toggle_in_app_gear()
+        }))
+    } else {
+        row_el
+            .child(volume_slider(s, t))
+            .child(icon_control(
+                if session.player.is_muted() {
+                    &theme::icon::MUTE
+                } else {
+                    &theme::icon::VOLUME_HIGH
+                },
+                mute_label,
+                "in-app-mute",
+                t,
+                |s: &mut State| s.toggle_in_app_mute(),
+            ))
+            .child(icon_control(
+                if s.fullscreen {
+                    &theme::icon::COLLAPSE
+                } else {
+                    &theme::icon::EXPAND
+                },
+                if s.fullscreen {
+                    "Windowed"
+                } else {
+                    "Fullscreen"
+                },
+                "in-app-fullscreen",
+                t,
+                |s: &mut State| s.toggle_fullscreen(),
+            ))
+            .child(icon_control(
+                &theme::icon::TUNE,
+                "Player settings",
+                "in-app-gear",
+                t,
+                |s: &mut State| s.toggle_in_app_gear(),
+            ))
+    }
 }
 
 /// The skip offer, on its own line above the timeline. It appears five seconds before a segment
@@ -3138,17 +3189,21 @@ fn gear_row_inner(
     on: impl Fn(&mut State) + 'static,
 ) -> El {
     let big = crate::theme::is_big_screen();
-    row()
+    let mut r = row()
         .key(key)
         .role("button")
         .w(if big { 236.0 } else { 168.0 })
-        .h(if big { 40.0 } else { 32.0 })
+        .h(if big { 42.0 } else { 32.0 })
         .px(if big { 10.0 } else { 7.0 })
         .radius(7.0)
         .items_center()
         .gap(8.0)
         .hover(t.hover)
-        .motion(crate::theme::motion::CONTROL)
+        .focus_fill(if big {
+            Color::WHITE.alpha(0.20)
+        } else {
+            t.hover
+        })
         .focusable(true)
         .focus_visual(2.0)
         .cursor(rune::Cursor::Pointer)
@@ -3173,7 +3228,11 @@ fn gear_row_inner(
             text("›")
                 .font(type_::label())
                 .color(t.text_secondary.alpha(0.75))
-        }))
+        }));
+    if !cfg!(feature = "tizen") {
+        r = r.motion(crate::theme::motion::CONTROL);
+    }
+    r
 }
 
 /// The settings sheet. Every control that left the bar lives here, grouped, with its current
@@ -3400,24 +3459,35 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
 }
 
 fn transport_primary(glyph: &'static Icon, label: &str, t: &tok::Theme) -> El {
-    el().key("in-app-pause")
+    let big = theme::is_big_screen();
+    let size = if big { 56.0 } else { 48.0 };
+    let mut btn = el()
+        .key("in-app-pause")
         .role("button")
-        .w(48.0)
-        .h(48.0)
-        .radius(24.0)
+        .w(size)
+        .h(size)
+        .radius(size * 0.5)
         .center()
         .fill(crate::theme::accent())
         .t_shadow(0.0, 12.0, crate::theme::accent().alpha(0.35))
         .hover(t.hover)
-        .motion(crate::theme::motion::CONTROL)
+        .focus_fill(Color::WHITE)
         .focusable(true)
-        .focus_visual(2.0)
+        .focus_ring(
+            if big { 3.0 } else { theme::focus_width() },
+            3.0,
+            Color::WHITE,
+        )
         .press_scale(0.94)
         .label(label)
         .help(label)
-        .child(icon(glyph, 18.0).color(theme::on_accent()))
+        .child(icon(glyph, if big { 22.0 } else { 18.0 }).color(theme::on_accent()))
         .cursor(rune::Cursor::Pointer)
-        .on_press(|s: &mut State| s.toggle_in_app_pause())
+        .on_press(|s: &mut State| s.toggle_in_app_pause());
+    if !cfg!(feature = "tizen") {
+        btn = btn.motion(crate::theme::motion::CONTROL);
+    }
+    btn
 }
 
 fn icon_control(
@@ -3427,49 +3497,65 @@ fn icon_control(
     t: &tok::Theme,
     on: impl Fn(&mut State) + 'static,
 ) -> El {
-    theme::tv_focus(
-        el().key(key)
-            .role("button")
-            .w(40.0)
-            .h(40.0)
-            .radius(10.0)
-            .center()
-            .fill(Color::BLACK.alpha(0.32))
-            .outline(1.0, 0.0, Color::WHITE.alpha(0.14))
-            .hover(t.hover)
-            .motion(crate::theme::motion::CONTROL)
-            .focusable(true)
-            .focus_visual(2.0)
-            .press_scale(0.94)
-            .label(label)
-            .help(label)
-            .child(icon(glyph, 17.0).color(Color::WHITE.alpha(0.92)))
-            .cursor(rune::Cursor::Pointer)
-            .on_press(move |s: &mut State| on(s)),
-    )
+    let big = theme::is_big_screen();
+    let mut btn = el()
+        .key(key)
+        .role("button")
+        .w(if big { 44.0 } else { 40.0 })
+        .h(if big { 44.0 } else { 40.0 })
+        .radius(10.0)
+        .center()
+        .fill(Color::BLACK.alpha(0.42))
+        .outline(1.0, 0.0, Color::WHITE.alpha(0.18))
+        .hover(t.hover)
+        .focus_fill(if big {
+            Color::WHITE.alpha(0.24)
+        } else {
+            t.hover
+        })
+        .focusable(true)
+        .focus_visual(2.0)
+        .press_scale(0.94)
+        .label(label)
+        .help(label)
+        .child(icon(glyph, 17.0).color(Color::WHITE.alpha(0.95)))
+        .cursor(rune::Cursor::Pointer)
+        .on_press(move |s: &mut State| on(s));
+    if !cfg!(feature = "tizen") {
+        btn = btn.motion(crate::theme::motion::CONTROL);
+    }
+    btn
 }
 
 fn control(label: &str, key: &str, t: &tok::Theme, on: impl Fn(&mut State) + 'static) -> El {
-    theme::tv_focus(
-        el().key(key)
-            .role("button")
-            .h(36.0)
-            .px(12.0)
-            .radius(9.0)
-            .center()
-            .fill(Color::BLACK.alpha(0.34))
-            .t_gradient(Color::WHITE.alpha(0.07), Color::TRANSPARENT)
-            .outline(1.0, 0.0, Color::WHITE.alpha(0.14))
-            .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
-            .hover(t.hover)
-            .motion(crate::theme::motion::CONTROL)
-            .focusable(true)
-            .focus_visual(2.0)
-            .press_scale(0.96)
-            .child(text(label).font(type_::label()).color(Color::WHITE))
-            .cursor(rune::Cursor::Pointer)
-            .on_press(move |s: &mut State| on(s)),
-    )
+    let big = theme::is_big_screen();
+    let mut btn = el()
+        .key(key)
+        .role("button")
+        .h(if big { 40.0 } else { 36.0 })
+        .px(if big { 14.0 } else { 12.0 })
+        .radius(9.0)
+        .center()
+        .fill(Color::BLACK.alpha(0.42))
+        .t_gradient(Color::WHITE.alpha(0.07), Color::TRANSPARENT)
+        .outline(1.0, 0.0, Color::WHITE.alpha(0.18))
+        .t_shadow(1.0, 2.0, Color::BLACK.alpha(0.30))
+        .hover(t.hover)
+        .focus_fill(if big {
+            Color::WHITE.alpha(0.24)
+        } else {
+            t.hover
+        })
+        .focusable(true)
+        .focus_visual(2.0)
+        .press_scale(0.96)
+        .child(text(label).font(type_::label()).color(Color::WHITE))
+        .cursor(rune::Cursor::Pointer)
+        .on_press(move |s: &mut State| on(s));
+    if !cfg!(feature = "tizen") {
+        btn = btn.motion(crate::theme::motion::CONTROL);
+    }
+    btn
 }
 
 #[cfg(test)]
