@@ -2022,28 +2022,29 @@ fn choice_row(
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
     let big = crate::theme::is_big_screen();
-    row()
+    let row_el = row()
         .key(key)
         .role("button")
         .w_full()
-        .h(if big { 40.0 } else { 34.0 })
-        .px(10.0)
-        .radius(8.0)
+        .h(if big { 42.0 } else { 34.0 })
+        .px(if big { 12.0 } else { 10.0 })
+        .radius(if big { 10.0 } else { 8.0 })
         .items_center()
-        .gap(8.0)
+        .gap(10.0)
         .fill(if selected {
             theme::FOCUS.alpha(0.16)
+        } else if big {
+            Color::WHITE.alpha(0.03)
         } else {
             Color::TRANSPARENT
         })
         .hover(t.hover)
         .focus_fill(if big {
-            Color::WHITE.alpha(0.20)
+            Color::WHITE.alpha(0.14)
         } else {
             t.hover
         })
         .focusable(true)
-        .focus_visual(2.0)
         .press_scale(0.98)
         .cursor(rune::Cursor::Pointer)
         .on_press(on_press)
@@ -2061,7 +2062,12 @@ fn choice_row(
                 .font(type_::label())
                 .color(t.text)
                 .truncate(),
-        )
+        );
+    if big {
+        row_el.focus_ring(2.0, 0.0, Color::WHITE.alpha(0.85))
+    } else {
+        row_el.focus_visual(2.0)
+    }
 }
 
 fn stepper_row(
@@ -2350,18 +2356,19 @@ fn seek_preview(s: &State, session: &crate::state::InAppSession, _t: &tok::Theme
 }
 
 fn top_bar(title: &str, subtitle: &str, t: &tok::Theme) -> El {
+    let h = if theme::is_big_screen() { 96.0 } else { 120.0 };
     el().key("in-app-top")
         .absolute(0.0, 0.0)
         .w_full()
-        .h(120.0)
-        .t_soft_scrim(
+        .h(h)
+        .child(el().absolute(0.0, 0.0).w_full().h_full().t_soft_scrim(
             std::f32::consts::PI,
-            [(0.0, Color::BLACK.alpha(0.78)), (1.0, Color::TRANSPARENT)],
-        )
-        .padding(20.0)
+            [(0.0, Color::BLACK.alpha(0.76)), (1.0, Color::TRANSPARENT)],
+        ))
         .child(
             row()
                 .w_full()
+                .padding(20.0)
                 .gap(14.0)
                 .items_center()
                 .child(
@@ -2773,17 +2780,11 @@ fn seek_bar(s: &State, session: &crate::state::InAppSession, progress: f32, t: &
     let track = if focused {
         10.0
     } else if big || hovering {
-        8.0
+        6.0
     } else {
         4.0
     };
-    let knob = if focused {
-        22.0
-    } else if big {
-        16.0
-    } else {
-        14.0
-    };
+    let knob = if focused { 24.0 } else { 14.0 };
     let knob_x = (s.in_app_seek_width * progress - knob / 2.0)
         .clamp(0.0, (s.in_app_seek_width - knob).max(0.0));
     let knob_y = 24.0 - track / 2.0 - knob / 2.0;
@@ -2792,7 +2793,7 @@ fn seek_bar(s: &State, session: &crate::state::InAppSession, progress: f32, t: &
         .scrub_ms
         .unwrap_or(session.position_ms)
         .clamp(0, duration_ms.max(0));
-    let mut bar = el()
+    let bar = el()
         .key("in-app-seek")
         .role("slider")
         .label("Seek")
@@ -2810,17 +2811,7 @@ fn seek_bar(s: &State, session: &crate::state::InAppSession, progress: f32, t: &
         .w_full()
         .h(24.0)
         .focusable(true)
-        .cursor(rune::Cursor::Grab);
-    if focused {
-        // Make timeline focus unmistakable from the couch: a crisp bright halo around the bar
-        // in addition to the enlarged ringed knob.
-        bar = bar.radius(12.0).fill(Color::WHITE.alpha(0.10)).outline(
-            2.0,
-            0.0,
-            Color::WHITE.alpha(0.85),
-        );
-    }
-    let bar = bar
+        .cursor(rune::Cursor::Grab)
         .on_layout_tx(|s: &mut State, rect: [f32; 4], tx: &mut rune::Tx| {
             // The knob is placed from the last measured width. Without a settle the first
             // OSD frame drew it at zero, at the left edge.
@@ -2977,27 +2968,27 @@ fn timeline_row(
         // On TV, volume/mute belong to the TV remote and the app is always fullscreen.
         // Surface Netflix-style 1-click Audio, Subtitles, Chapters, and Settings directly.
         let mut r = row_el
-            .child(control(
+            .child(osd_pill(
                 "Audio",
                 "in-app-quick-audio",
                 t,
                 |s: &mut State| s.toggle_in_app_audio_menu(),
             ))
-            .child(control(
+            .child(osd_pill(
                 "Subtitles",
                 "in-app-quick-subtitles",
                 t,
                 |s: &mut State| s.toggle_in_app_subtitles_menu(),
             ));
         if !session.item.chapters.is_empty() {
-            r = r.child(control(
+            r = r.child(osd_pill(
                 "Chapters",
                 "in-app-quick-chapters",
                 t,
                 |s: &mut State| s.toggle_in_app_chapters(),
             ));
         }
-        r.child(control("Settings", "in-app-gear", t, |s: &mut State| {
+        r.child(osd_pill("Settings", "in-app-gear", t, |s: &mut State| {
             s.toggle_in_app_gear()
         }))
     } else {
@@ -3130,32 +3121,44 @@ fn bottom_osd(
                 )),
         );
     }
+    let tray = el()
+        .w_full()
+        .child(el().absolute(0.0, 0.0).w_full().h_full().t_scrim(
+            std::f32::consts::PI,
+            [
+                (0.0, Color::TRANSPARENT),
+                (0.28, Color::BLACK.alpha(0.58)),
+                (1.0, Color::BLACK.alpha(0.92)),
+            ],
+        ))
+        .child(
+            col()
+                .w_full()
+                .pt(36.0)
+                .pb(24.0)
+                .px(28.0)
+                .gap(10.0)
+                .children((!live).then(|| skip_pill(s, t)).flatten())
+                .children((!live).then(|| seek_bar(s, session, progress, t)))
+                .children(live.then(|| live_status(s, session, t)))
+                .child(timeline_row(s, session, display_ms, duration, t)),
+        );
     osd.absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .justify_end()
-        .t_scrim(
-            std::f32::consts::PI,
-            [
-                (0.0, Color::TRANSPARENT),
-                (0.46, Color::TRANSPARENT),
-                (1.0, Color::BLACK.alpha(0.94)),
-            ],
-        )
-        .padding(24.0)
-        .gap(10.0)
-        .children((!live).then(|| skip_pill(s, t)).flatten())
-        .children((!live).then(|| seek_bar(s, session, progress, t)))
-        .children(live.then(|| live_status(s, session, t)))
-        .child(timeline_row(s, session, display_ms, duration, t))
+        .child(tray)
 }
 
 fn gear_heading(label: &str, t: &tok::Theme) -> El {
+    let big = crate::theme::is_big_screen();
     text(label)
         .font(type_::caption())
-        .color(t.text_secondary)
+        .color(t.text_secondary.alpha(if big { 0.72 } else { 1.0 }))
         .w_full()
-        .padding(2.0)
+        .pt(if big { 6.0 } else { 2.0 })
+        .pb(2.0)
+        .px(if big { 4.0 } else { 2.0 })
 }
 
 fn gear_row(
@@ -3192,20 +3195,24 @@ fn gear_row_inner(
     let mut r = row()
         .key(key)
         .role("button")
-        .w(if big { 236.0 } else { 168.0 })
+        .w(if big { 248.0 } else { 168.0 })
         .h(if big { 42.0 } else { 32.0 })
-        .px(if big { 10.0 } else { 7.0 })
-        .radius(7.0)
+        .px(if big { 12.0 } else { 7.0 })
+        .radius(if big { 10.0 } else { 7.0 })
         .items_center()
         .gap(8.0)
+        .fill(if big {
+            Color::WHITE.alpha(0.04)
+        } else {
+            Color::TRANSPARENT
+        })
         .hover(t.hover)
         .focus_fill(if big {
-            Color::WHITE.alpha(0.20)
+            Color::WHITE.alpha(0.14)
         } else {
             t.hover
         })
         .focusable(true)
-        .focus_visual(2.0)
         .cursor(rune::Cursor::Pointer)
         .press_scale(0.99)
         .on_press(on)
@@ -3221,7 +3228,7 @@ fn gear_row_inner(
             text(value.to_string())
                 .font(type_::caption())
                 .color(t.text_secondary)
-                .max_w(76.0)
+                .max_w(84.0)
                 .truncate(),
         )
         .children(chevron.then(|| {
@@ -3229,6 +3236,11 @@ fn gear_row_inner(
                 .font(type_::label())
                 .color(t.text_secondary.alpha(0.75))
         }));
+    r = if big {
+        r.focus_ring(2.0, 0.0, Color::WHITE.alpha(0.85))
+    } else {
+        r.focus_visual(2.0)
+    };
     if !cfg!(feature = "tizen") {
         r = r.motion(crate::theme::motion::CONTROL);
     }
@@ -3304,7 +3316,7 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
     let rows = row()
         .w_full()
         .flex_wrap()
-        .gap(3.0)
+        .gap(if s.big_screen { 8.0 } else { 3.0 })
         .directional_focus()
         .child(gear_heading("Tracks", t))
         .child(gear_row_menu(
@@ -3393,11 +3405,44 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
         menu = menu
             .transition(rune::Transition::offset(0.0, 8.0).combined(rune::Transition::opacity()));
     }
+    let mut close_btn = el()
+        .key("in-app-gear-close")
+        .role("button")
+        .label("Close player settings")
+        .help("Close player settings")
+        .w(if s.big_screen { 36.0 } else { 30.0 })
+        .h(if s.big_screen { 36.0 } else { 30.0 })
+        .radius(if s.big_screen { 18.0 } else { 8.0 })
+        .center()
+        .fill(if s.big_screen {
+            Color::WHITE.alpha(0.06)
+        } else {
+            t.card
+        })
+        .hover(t.hover)
+        .focus_fill(if s.big_screen {
+            Color::WHITE.alpha(0.16)
+        } else {
+            t.hover
+        })
+        .focusable(true)
+        .press_scale(0.94)
+        .cursor(rune::Cursor::Pointer)
+        .child(text("✕").font(type_::label()).color(t.text_secondary))
+        .on_press(|s: &mut State| s.close_player_gear());
+    close_btn = if s.big_screen {
+        close_btn.focus_ring(2.0, 0.0, Color::WHITE.alpha(0.85))
+    } else {
+        close_btn.focus_visual(2.0)
+    };
+    if !cfg!(feature = "tizen") {
+        close_btn = close_btn.motion(crate::theme::motion::CONTROL);
+    }
     let menu = menu
-        .w(if s.big_screen { 520.0 } else { 368.0 })
-        .padding(10.0)
-        .gap(6.0)
-        .radius(12.0)
+        .w(if s.big_screen { 540.0 } else { 368.0 })
+        .padding(if s.big_screen { 18.0 } else { 10.0 })
+        .gap(if s.big_screen { 10.0 } else { 6.0 })
+        .radius(if s.big_screen { 16.0 } else { 12.0 })
         .focus_group()
         .child(
             row()
@@ -3411,29 +3456,13 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
                         .grow(1.0)
                         .padding(2.0),
                 )
-                .child(
-                    el().key("in-app-gear-close")
-                        .role("button")
-                        .label("Close player settings")
-                        .help("Close player settings")
-                        .w(if s.big_screen { 36.0 } else { 30.0 })
-                        .h(if s.big_screen { 36.0 } else { 30.0 })
-                        .radius(8.0)
-                        .center()
-                        .fill(t.card)
-                        .hover(t.hover)
-                        .motion(crate::theme::motion::CONTROL)
-                        .focusable(true)
-                        .focus_visual(2.0)
-                        .press_scale(0.94)
-                        .cursor(rune::Cursor::Pointer)
-                        .child(text("✕").font(type_::label()).color(t.text_secondary))
-                        .on_press(|s: &mut State| s.close_player_gear()),
-                ),
+                .child(close_btn),
         )
         .child(rows)
         .child(
-            text(if s.big_screen {
+            text(if cfg!(feature = "tizen") {
+                "OK pause · ←/→ seek · Back close"
+            } else if s.big_screen {
                 "A pause · ←/→ seek · B close"
             } else {
                 "Space pause · ←/→ seek · Esc close"
@@ -3471,10 +3500,9 @@ fn transport_primary(glyph: &'static Icon, label: &str, t: &tok::Theme) -> El {
         .fill(crate::theme::accent())
         .t_shadow(0.0, 12.0, crate::theme::accent().alpha(0.35))
         .hover(t.hover)
-        .focus_fill(Color::WHITE)
         .focusable(true)
         .focus_ring(
-            if big { 3.0 } else { theme::focus_width() },
+            if big { 2.5 } else { theme::focus_width() },
             3.0,
             Color::WHITE,
         )
@@ -3503,22 +3531,54 @@ fn icon_control(
         .role("button")
         .w(if big { 44.0 } else { 40.0 })
         .h(if big { 44.0 } else { 40.0 })
-        .radius(10.0)
+        .radius(if big { 22.0 } else { 10.0 })
         .center()
-        .fill(Color::BLACK.alpha(0.42))
-        .outline(1.0, 0.0, Color::WHITE.alpha(0.18))
+        .fill(Color::BLACK.alpha(if big { 0.36 } else { 0.42 }))
         .hover(t.hover)
         .focus_fill(if big {
-            Color::WHITE.alpha(0.24)
+            Color::WHITE.alpha(0.18)
         } else {
             t.hover
         })
         .focusable(true)
-        .focus_visual(2.0)
         .press_scale(0.94)
         .label(label)
         .help(label)
         .child(icon(glyph, 17.0).color(Color::WHITE.alpha(0.95)))
+        .cursor(rune::Cursor::Pointer)
+        .on_press(move |s: &mut State| on(s));
+    btn = if big {
+        btn.focus_ring(2.0, 2.0, Color::WHITE.alpha(0.9))
+    } else {
+        btn.outline(1.0, 0.0, Color::WHITE.alpha(0.18))
+            .focus_visual(2.0)
+    };
+    if !cfg!(feature = "tizen") {
+        btn = btn.motion(crate::theme::motion::CONTROL);
+    }
+    btn
+}
+
+/// Sleek borderless capsule pill for the TV player bottom bar (Netflix / Apple TV+ style).
+fn osd_pill(label: &str, key: &str, t: &tok::Theme, on: impl Fn(&mut State) + 'static) -> El {
+    let mut btn = el()
+        .key(key)
+        .role("button")
+        .h(40.0)
+        .px(16.0)
+        .radius(20.0)
+        .center()
+        .fill(Color::TRANSPARENT)
+        .hover(t.hover)
+        .focus_fill(Color::WHITE.alpha(0.16))
+        .focusable(true)
+        .focus_ring(2.0, 1.0, Color::WHITE.alpha(0.9))
+        .press_scale(0.96)
+        .child(
+            text(label)
+                .font(type_::label())
+                .color(Color::WHITE.alpha(0.92)),
+        )
         .cursor(rune::Cursor::Pointer)
         .on_press(move |s: &mut State| on(s));
     if !cfg!(feature = "tizen") {

@@ -338,8 +338,16 @@ pub extern "C" fn runefin_tizen_frame() -> c_int {
             let deadline = *host
                 .player_deadline
                 .get_or_insert(now + Duration::from_millis(100));
-            if now >= deadline {
-                run = true;
+            if !run && now >= deadline {
+                // Poll playback state (subtitles, OSD hide timer, 1 Hz clock, progress reports)
+                // without presenting a frame unless something visible actually changed. Calling
+                // `host.frame()` unconditionally while AVPlay is active stalls the UI thread in
+                // `eglSwapBuffers` (~105 ms) ten times a second even on a static OSD.
+                host.player_deadline = Some(now + Duration::from_millis(100));
+                if host.host.runtime_mut().state.poll() {
+                    host.host.runtime_mut().invalidate();
+                    run = true;
+                }
             }
         } else {
             host.player_deadline = None;
