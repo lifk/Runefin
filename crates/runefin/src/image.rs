@@ -110,6 +110,56 @@ pub fn placeholder(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(small.into_raw())
 }
 
+/// Downscale an oversized trickplay sprite sheet so it fits inside GPU `GL_MAX_TEXTURE_SIZE`
+/// (4096 px on Mali-G51; capped at 2048 px on Tizen so a 640×360 10×10 sheet — 6400×3600, 92 MB
+/// decoded — never fails `glTexImage2D` as a black texture or stalls the GPU upload).
+fn clamp_trickplay_sprite(bytes: Vec<u8>) -> (Vec<u8>, bool) {
+    use ::image::ImageDecoder;
+    let max_dim: u32 = if cfg!(feature = "tizen") { 2048 } else { 4096 };
+    let dims = ::image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_dimensions().ok());
+    let Some((w, h)) = dims else {
+        return (bytes, false);
+    };
+    if w <= max_dim && h <= max_dim {
+        return (bytes, false);
+    }
+    let scale = (max_dim as f32 / w.max(h) as f32).min(1.0);
+    let new_w = ((w as f32 * scale).round() as u32).max(1);
+    let new_h = ((h as f32 * scale).round() as u32).max(1);
+    let resized: Option<Vec<u8>> = (|| {
+        let mut reader = ::image::ImageReader::new(std::io::Cursor::new(&bytes))
+            .with_guessed_format()
+            .ok()?;
+        let mut limits = ::image::Limits::default();
+        limits.max_image_width = Some(16384);
+        limits.max_image_height = Some(16384);
+        limits.max_alloc = Some(256 * 1024 * 1024);
+        reader.limits(limits.clone());
+        let mut decoder = reader.into_decoder().ok()?;
+        limits.reserve(decoder.total_bytes()).ok()?;
+        decoder.set_limits(limits).ok()?;
+        let decoded = ::image::DynamicImage::from_decoder(decoder).ok()?;
+        let small = ::image::imageops::resize(
+            &decoded.to_rgb8(),
+            new_w,
+            new_h,
+            ::image::imageops::FilterType::Triangle,
+        );
+        let mut out = std::io::Cursor::new(Vec::new());
+        ::image::DynamicImage::ImageRgb8(small)
+            .write_to(&mut out, ::image::ImageFormat::Jpeg)
+            .ok()?;
+        Some(out.into_inner())
+    })();
+    match resized {
+        Some(shrunk) => (shrunk, true),
+        None => (bytes, false),
+    }
+}
+
 /// Whether bytes are a real image. `full` decodes the whole thing (a truncated JPEG has a
 /// valid header); a trickplay sprite is only header-checked because decoding a 30 MB sprite to
 /// 27x17 would waste the very worker the sprite needs.
@@ -190,6 +240,14 @@ pub fn load_or_fetch(
         && !bytes.is_empty()
     {
         if valid_cached_image(&bytes) {
+            let (bytes, shrunk) = if !want_placeholder {
+                clamp_trickplay_sprite(bytes)
+            } else {
+                (bytes, false)
+            };
+            if shrunk {
+                let _ = std::fs::write(path, &bytes);
+            }
             let placeholder = if want_placeholder {
                 read_cached_placeholder(key)
             } else {
@@ -216,6 +274,7 @@ pub fn load_or_fetch(
         } else if !valid_image(&bytes, false) {
             Err("the server returned something that is not a decodable image".into())
         } else {
+            let (bytes, _) = clamp_trickplay_sprite(bytes);
             Ok((bytes, None))
         }
     };

@@ -463,7 +463,10 @@ fn issue_seek(shared: &Arc<Shared>, milliseconds: c_int) -> SeekOutcome {
         return outcome;
     }
     let wait_started = Instant::now();
-    let deadline = wait_started + Duration::from_secs(3);
+    // HLS remux/transcode seeks can take >3 s while the server builds the target segment; wait
+    // long enough for completion, and ALWAYS resume if we paused for the seek so a slow seek can
+    // never leave playback frozen paused.
+    let deadline = wait_started + Duration::from_secs(8);
     if let Ok(mut done) = shared.seek_done.lock() {
         while !*done && !shared.closing.load(Ordering::Acquire) {
             let now = Instant::now();
@@ -483,7 +486,7 @@ fn issue_seek(shared: &Arc<Shared>, milliseconds: c_int) -> SeekOutcome {
         outcome.completed = *done;
     }
     outcome.wait_ms = wait_started.elapsed().as_secs_f64() * 1000.0;
-    if outcome.completed {
+    if !shared.closing.load(Ordering::Acquire) {
         resume(&mut outcome);
     }
     outcome
