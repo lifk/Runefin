@@ -274,10 +274,10 @@ impl FocusVisual for El {
 
     fn focus_on_light(self) -> El {
         if is_big_screen() {
-            // A white primary CTA (like the home hero Resume button) disappears with an inset dark
-            // edge from couch distance; an offset vivid accent halo around the button makes focus
-            // immediately unmistakable against both the white fill and the dark backdrop.
-            self.focus_ring(3.5, 3.0, accent())
+            // Match the app-wide white TV focus language: a crisp pure-white outer halo separated
+            // by a clean 3 pt dark gap around the light CTA so focus is unmistakable without
+            // introducing a clashing accent border.
+            self.focus_ring(3.0, 3.0, Color::WHITE)
         } else {
             self.focus_ring(focus_width(), 2.0, colors().bg.alpha(0.92))
         }
@@ -1051,7 +1051,11 @@ pub fn hero_play_button(key: &str, label: &str, t: &Theme) -> El {
         .px(18.0)
         .radius(8.0)
         .center()
-        .fill(t.text)
+        .fill(if is_big_screen() {
+            t.text.alpha(0.88)
+        } else {
+            t.text
+        })
         .t_shadow(0.0, 6.0, Color::BLACK.alpha(0.35))
         .hover(t.hover)
         .motion(motion::CONTROL)

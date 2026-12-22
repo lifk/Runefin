@@ -525,7 +525,13 @@ fn shortcut_overlay(s: &State) -> El {
                         .focus_visual(2.0)
                         .press_scale(0.94)
                         .child(
-                            text(if s.big_screen { "B / Esc" } else { "Esc" })
+                            text(if cfg!(feature = "tizen") {
+                                "Back"
+                            } else if s.big_screen {
+                                "B / Esc"
+                            } else {
+                                "Esc"
+                            })
                                 .font(type_::mono_caption())
                                 .color(t.text_secondary),
                         )
@@ -1300,14 +1306,23 @@ fn rail_item(
 ) -> El {
     let expanded = mode.expanded;
     let focused = mode.focused;
+    let icon_color = if selected || focused {
+        t.text
+    } else if cfg!(feature = "tizen") {
+        t.text.alpha(0.72)
+    } else {
+        t.text_secondary
+    };
     let mut item = el()
         .key(key)
         .role("button")
         .h(if expanded { 40.0 } else { 44.0 })
         .radius(9.0)
-        .gap(10.0)
+        .gap(12.0)
         .center_y()
-        .fill(if selected {
+        .fill(if focused {
+            Color::WHITE.alpha(0.12)
+        } else if selected {
             Color::WHITE.alpha(0.08)
         } else {
             Color::TRANSPARENT
@@ -1318,7 +1333,6 @@ fn rail_item(
             Color::WHITE.alpha(0.14),
         )
         .hover(t.hover)
-        .motion(theme::motion::HOVER)
         .scale(if focused && !cfg!(feature = "tizen") {
             1.05
         } else {
@@ -1331,17 +1345,18 @@ fn rail_item(
         .label(label.to_string())
         .help(label.to_string())
         .children(selected.then(|| theme::rail_indicator(expanded)))
-        .child(icon(glyph, 19.0).color(if selected { t.text } else { t.text_secondary }))
+        .child(icon(glyph, 19.0).color(icon_color))
         .on_press(move |s: &mut State| on(s));
+    if !cfg!(feature = "tizen") {
+        item = item.motion(theme::motion::HOVER);
+    }
     if expanded {
-        item = item
-            .w_full()
-            .px(10.0)
-            .child(text(label).font(type_::label()).color(if selected {
-                t.text
-            } else {
-                t.text_secondary
-            }));
+        item = item.w_full().px(12.0).child(
+            text(label)
+                .key(format!("{key}-label"))
+                .font(type_::label())
+                .color(icon_color),
+        );
         if !cfg!(feature = "tizen") {
             item = item.transition(rune::Transition::opacity().springs(theme::motion::SHEET_PAIR));
         }
@@ -3351,7 +3366,7 @@ pub(super) fn placeholder(item: &Item, t: &tok::Theme) -> El {
     let (top, bottom) = theme::palette(&item.id);
     el().w_full()
         .h_full()
-        .fill(top)
+        .fill(if cfg!(feature = "tizen") { t.card } else { top })
         .t_linear_gradient(std::f32::consts::PI, [(0.0, top), (1.0, bottom)])
         .t_radial_gradient(
             [0.5, 0.0],
@@ -3364,8 +3379,12 @@ pub(super) fn placeholder(item: &Item, t: &tok::Theme) -> El {
         .center()
         .child(
             text(initial)
-                .font(TextStyle::new(44.0, 700.0))
-                .color(t.text_secondary),
+                .font(TextStyle::new(40.0, 700.0))
+                .color(if cfg!(feature = "tizen") {
+                    t.text_secondary.alpha(0.7)
+                } else {
+                    t.text_secondary
+                }),
         )
 }
 

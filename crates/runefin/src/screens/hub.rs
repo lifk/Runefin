@@ -41,8 +41,8 @@ pub(super) fn libraries_screen(s: &State) -> El {
             stick_bottom: false,
         })
         .t_scroll_edge_fade(28.0)
-        .padding(32.0)
-        .gap(18.0)
+        .padding(if s.big_screen { 24.0 } else { 32.0 })
+        .gap(if s.big_screen { 12.0 } else { 18.0 })
         .child(
             row()
                 .key("hub-head")
@@ -81,14 +81,14 @@ pub(super) fn libraries_screen(s: &State) -> El {
                         .radius(8.0)
                         .px(10.0)
                         .center_y()
-                        .fill(t.bg)
+                        .fill(t.card)
                         .outline(
                             if s.hub_filter.focused { 1.5 } else { 1.0 },
                             0.0,
                             if s.hub_filter.focused {
                                 crate::theme::accent()
                             } else {
-                                t.card_border
+                                Color::WHITE.alpha(0.16)
                             },
                         )
                         .child(
@@ -115,8 +115,9 @@ pub(super) fn libraries_screen(s: &State) -> El {
     if !recent.is_empty() {
         body = body.child(section("Recent", t));
         let mut row_ = row().key("hub-recent").w_full().gap(12.0);
+        let recent_h = if s.big_screen { 156.0 } else { 202.0 };
         for library in recent {
-            row_ = row_.child(tile(library, "hub-recent", 360.0, 202.0, true, s, &t));
+            row_ = row_.child(tile(library, "hub-recent", 360.0, recent_h, true, s, &t));
         }
         body = body.child(row_);
     }
@@ -259,7 +260,11 @@ fn tile(
     let art = super::poster_layers(s, &image_key, rune::SurfaceFit::Fill);
     let (wash_top, wash_bottom) = theme::palette(&library.id);
     let badge_size = if large { 34.0 } else { 26.0 };
-    let footer_h = if large { 54.0 } else { 32.0 };
+    let footer_h = if large {
+        if s.big_screen { 44.0 } else { 54.0 }
+    } else {
+        32.0
+    };
     let mut tile = el()
         .key(tile_key)
         .role("button")
@@ -308,7 +313,6 @@ fn tile(
     .focus_visual(2.0)
     .press_scale(0.98)
     .cursor(rune::Cursor::Pointer)
-    .children((cfg!(feature = "tizen") && focused).then(|| super::tv_focus_edge(10.0)))
     .child(
         el().absolute(12.0, 10.0)
             .w(badge_size)
@@ -345,6 +349,7 @@ fn tile(
                     .color(t.text_secondary)
             })),
     )
+    .children((cfg!(feature = "tizen") && focused).then(|| super::tv_focus_edge(10.0)))
     .on_press(move |s: &mut State| {
         if is_live {
             s.open_live_tv();

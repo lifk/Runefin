@@ -48,9 +48,15 @@ pub(super) fn keyboard(s: &State) -> El {
                 .help("Hide the keyboard")
                 .cursor(rune::Cursor::Pointer)
                 .child(
-                    text(if big { "B / Esc" } else { "Esc" })
-                        .font(type_::mono_caption())
-                        .color(t.text_secondary),
+                    text(if cfg!(feature = "tizen") {
+                        "Back"
+                    } else if big {
+                        "B / Esc"
+                    } else {
+                        "Esc"
+                    })
+                    .font(type_::mono_caption())
+                    .color(t.text_secondary),
                 )
                 .on_press(|s: &mut State| s.keyboard_hide()),
         );

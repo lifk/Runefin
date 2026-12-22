@@ -81,14 +81,14 @@ pub(super) fn detail_screen(s: &State, detail: &DetailState) -> El {
             },
         ))
         .child(
-            el().absolute(0.0, (hero_h - 220.0).max(0.0))
+            el().absolute(0.0, (hero_h - 260.0).max(0.0))
                 .w_full()
-                .h(220.0)
+                .h(260.0)
                 .t_soft_scrim(
                     std::f32::consts::PI,
                     [
                         (0.0, Color::TRANSPARENT),
-                        (0.65, t.bg.alpha(0.75)),
+                        (0.50, t.bg.alpha(0.84)),
                         (1.0, t.bg),
                     ],
                 ),
@@ -140,6 +140,7 @@ pub(super) fn detail_screen(s: &State, detail: &DetailState) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
+            .t_scroll_edge_fade(24.0)
             .pb(if s.in_app_minimized { 124.0 } else { 0.0 })
             .gap(24.0)
             .child(hero(s, detail, &t))
