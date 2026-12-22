@@ -1121,22 +1121,17 @@ pub(super) fn with_rail(s: &State, base: El) -> El {
     let t = theme::colors();
     let expanded = rail_expanded(s);
     let scrim = if cfg!(feature = "tizen") {
-        // Keep the scrim mounted on Tizen and animate its fill colour in 1 pass (0 FBOs) so
-        // the backdrop dims smoothly in sync with the sliding sidebar.
-        Some(
+        // Snap the backdrop scrim without a 12-frame full-screen width/alpha spring so opening
+        // and moving through the sidebar on Mali-G51 stays 1-frame instantaneous.
+        expanded.then(|| {
             el().key("rail-scrim")
                 .absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
-                .fill(if expanded {
-                    Color::BLACK.alpha(0.40)
-                } else {
-                    Color::TRANSPARENT
-                })
-                .motion(theme::motion::RAIL)
+                .fill(Color::BLACK.alpha(0.42))
                 .inert()
-                .no_focus_ring(),
-        )
+                .no_focus_ring()
+        })
     } else {
         expanded.then(|| {
             el().key("rail-scrim")
@@ -1272,7 +1267,7 @@ fn nav_rail(s: &State, t: &tok::Theme, expanded: bool) -> El {
             |s| s.open_settings(),
         ));
     list = list.padding(if expanded { 12.0 } else { 14.0 });
-    col()
+    let mut rail = col()
         .key("rail")
         .absolute(0.0, 0.0)
         .w(width)
@@ -1284,9 +1279,11 @@ fn nav_rail(s: &State, t: &tok::Theme, expanded: bool) -> El {
             t.bg.alpha(0.78)
         })
         .surface_sheen()
-        .outline(1.0, 0.0, Color::WHITE.alpha(0.08))
-        .motion(theme::motion::RAIL)
-        .child(list)
+        .outline(1.0, 0.0, Color::WHITE.alpha(0.08));
+    if !cfg!(feature = "tizen") {
+        rail = rail.motion(theme::motion::RAIL);
+    }
+    rail.child(list)
 }
 
 #[derive(Clone, Copy)]

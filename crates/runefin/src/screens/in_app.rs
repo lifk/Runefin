@@ -1129,7 +1129,20 @@ fn audio_panel(s: &State, t: &tok::Theme) -> El {
     let current = s
         .in_app
         .as_ref()
-        .map(|session| session.player.audio_tracks().1)
+        .map(|session| {
+            let (count, cur) = session.player.audio_tracks();
+            if count <= 1
+                && s.in_app_audio_for.as_deref() == Some(session.item_id.as_str())
+                && let Some(stream_index) = s.in_app_audio_index
+                && let Some(track) = s
+                    .in_app_audio_tracks
+                    .iter()
+                    .find(|track| track.index == stream_index)
+            {
+                return track.ordinal;
+            }
+            cur
+        })
         .unwrap_or(-1);
     let mut panel = col().key("in-app-audio-panel");
     if !cfg!(feature = "tizen") {

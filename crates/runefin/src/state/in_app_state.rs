@@ -1029,17 +1029,28 @@ impl State {
         }
     }
 
-    /// Select the preferred audio track once, when the tracks and player are ready. Matches the
-    /// reader's language preference (handling ISO-639-1/2 aliases like `en`/`eng`, `es`/`spa`),
-    /// or falls back to Jellyfin's `is_default` track so multi-audio items do not blindly play
-    /// container track 0 when track 0 is a dub or commentary. Manual choices are never overridden.
+    /// Select the preferred (or explicitly chosen) audio track once, when the tracks and player
+    /// are ready. Matches a manual `in_app_audio_index` override first (e.g. after restarting from
+    /// a single-track transcode into DirectPlay), otherwise the reader's language preference or
+    /// Jellyfin's `is_default` track.
     fn apply_audio_preference(&mut self) {
         if self.in_app_audio_chosen {
             return;
         }
-        let Some(chosen) =
+        let explicit = self
+            .in_app
+            .as_ref()
+            .filter(|session| self.in_app_audio_for.as_deref() == Some(session.item_id.as_str()))
+            .and(self.in_app_audio_index)
+            .and_then(|stream_index| {
+                self.in_app_audio_tracks
+                    .iter()
+                    .find(|track| track.index == stream_index)
+                    .cloned()
+            });
+        let Some(chosen) = explicit.or_else(|| {
             preferred_audio_track(&self.in_app_audio_tracks, &self.audio_language).cloned()
-        else {
+        }) else {
             return;
         };
         if let Some(session) = &self.in_app {
@@ -2499,19 +2510,34 @@ impl State {
         }
         if let Some(session) = &self.in_app {
             let (count, _) = session.player.audio_tracks();
-            // A single-track server transcode has only one embedded audio stream; restart at the
-            // same position with the chosen Jellyfin `MediaStream.Index` so switching audio works.
-            if session.play_method == "Transcode" && count <= 1 {
+            let target_track = self
+                .in_app_audio_tracks
+                .iter()
+                .find(|track| track.ordinal == ordinal);
+            let tizen_needs_server_transcode = cfg!(feature = "tizen")
+                && target_track.is_some_and(|track| {
+                    track.codec.as_deref().is_some_and(|codec| {
+                        let lower = codec.to_ascii_lowercase();
+                        lower.contains("dts")
+                            || lower == "dca"
+                            || lower.contains("truehd")
+                            || lower == "mlp"
+                    })
+                });
+            // A single-track server stream (Transcode OR DirectStream) has only one embedded audio
+            // stream, and on Tizen switching to DTS/TrueHD from a DirectPlay session requires the
+            // server to transcode audio to EAC3/AC3. Restart at the same position with the chosen
+            // Jellyfin `MediaStream.Index` so switching audio always works.
+            if (session.play_method != "DirectPlay" && count <= 1) || tizen_needs_server_transcode {
                 let item = session.item.clone();
                 let position = session.position_ms;
                 let paused = session.paused;
-                let stream_index = self
-                    .in_app_audio_tracks
-                    .iter()
-                    .find(|track| track.ordinal == ordinal)
-                    .map_or(ordinal, |track| track.index);
+                let stream_index = target_track.map_or(ordinal, |track| track.index);
                 self.in_app_audio_for = Some(item.id.clone());
                 self.in_app_audio_index = Some(stream_index);
+                // Allow `apply_audio_preference()` to select the explicit track ordinal if the
+                // restarted session negotiates DirectPlay (e.g. DTS -> AC3 commentary).
+                self.in_app_audio_chosen = false;
                 self.play_in_app_at(item, Some(position), paused);
                 return;
             }

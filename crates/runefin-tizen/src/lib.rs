@@ -234,6 +234,13 @@ pub unsafe extern "C" fn runefin_tizen_start(
     if std::env::var_os("RUNE_WHOLE_FRAMES").is_none() {
         unsafe { std::env::set_var("RUNE_WHOLE_FRAMES", "1") };
     }
+    // Bound synchronous lazy text shaping inside a Tizen paint so a newly revealed paragraph
+    // cannot blow a whole 60 Hz frame; Rune's background text fill continues on follow-up frames.
+    if std::env::var_os("RUNE_PAINT_TEXT_FILL_BUDGET_US").is_none() {
+        unsafe {
+            std::env::set_var("RUNE_PAINT_TEXT_FILL_BUDGET_US", "1500");
+        }
+    }
     if std::env::var_os("RUNE_TEXT_PREFETCH_VIEWPORTS").is_none() {
         unsafe {
             std::env::set_var("RUNE_TEXT_PREFETCH_VIEWPORTS", "8.0");

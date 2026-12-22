@@ -3334,16 +3334,23 @@ impl State {
                     })
                     .unwrap_or_else(|| "live-refresh".into())
             }),
-            Route::Libraries => self
-                .recent_libraries
-                .first()
-                .cloned()
-                .or_else(|| {
+            Route::Libraries => {
+                if cfg!(feature = "tizen") {
                     self.sidebar_libraries()
                         .next()
-                        .map(|library| library.id.clone())
-                })
-                .map(|id| format!("hub-recent-{id}")),
+                        .map(|library| format!("hub-library-{}", library.id))
+                } else {
+                    self.recent_libraries
+                        .first()
+                        .cloned()
+                        .or_else(|| {
+                            self.sidebar_libraries()
+                                .next()
+                                .map(|library| library.id.clone())
+                        })
+                        .map(|id| format!("hub-recent-{id}"))
+                }
+            }
         };
         if key.is_some() {
             self.focus_first = false;

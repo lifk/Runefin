@@ -493,22 +493,24 @@ fn hub_zones(s: &State) -> Vec<Zone> {
         }
     };
     let mut zones = vec![sidebar(s)];
-    zones.push(Zone {
-        keys: vec!["hub-filter".into()],
-        columns: 1,
-        parent: Some(0),
-        parent_at: None,
-    });
-    if !recent.is_empty() {
+    if !cfg!(feature = "tizen") {
         zones.push(Zone {
-            keys: recent
-                .iter()
-                .map(|library| format!("hub-recent-{}", library.id))
-                .collect(),
-            columns: 3,
+            keys: vec!["hub-filter".into()],
+            columns: 1,
             parent: Some(0),
             parent_at: None,
         });
+        if !recent.is_empty() {
+            zones.push(Zone {
+                keys: recent
+                    .iter()
+                    .map(|library| format!("hub-recent-{}", library.id))
+                    .collect(),
+                columns: 3,
+                parent: Some(0),
+                parent_at: None,
+            });
+        }
     }
     if !libraries.is_empty() {
         zones.push(Zone {
@@ -516,17 +518,45 @@ fn hub_zones(s: &State) -> Vec<Zone> {
                 .iter()
                 .map(|library| format!("hub-library-{}", library.id))
                 .collect(),
-            columns: 6,
+            columns: if cfg!(feature = "tizen") { 4 } else { 6 },
             parent: Some(0),
             parent_at: None,
         });
     }
-    let mut tools = Vec::new();
-    if !cfg!(feature = "tizen") {
-        tools.push("hub-tool-downloads".to_string());
+    if cfg!(feature = "tizen") {
+        let mut more = vec!["hub-watchlist".to_string()];
+        if !s.config.seerr_url.is_empty() {
+            more.push("hub-seerr".into());
+        }
+        more.push("hub-tool-home-rails".to_string());
+        more.push("hub-tool-remote".to_string());
+        more.push("hub-tool-controls".to_string());
+        let more_count = more.len();
+        zones.push(Zone {
+            keys: more,
+            columns: more_count,
+            parent: Some(0),
+            parent_at: None,
+        });
+        if !s.playlists.is_empty() {
+            zones.push(Zone {
+                keys: s
+                    .playlists
+                    .iter()
+                    .map(|playlist| format!("hub-playlist-{}", playlist.id))
+                    .collect(),
+                columns: 4,
+                parent: Some(0),
+                parent_at: None,
+            });
+        }
+        return zones;
     }
-    tools.push("hub-tool-remote".to_string());
-    tools.push("hub-tool-home-rails".to_string());
+    let mut tools = vec![
+        "hub-tool-downloads".to_string(),
+        "hub-tool-remote".to_string(),
+        "hub-tool-home-rails".to_string(),
+    ];
     if s.big_screen {
         tools.push("hub-tool-controls".into());
     }
