@@ -863,7 +863,8 @@ fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.toggle_in_app_gear();
         return true;
     }
-    if s.in_app.is_some()
+    if key.key != Key::Escape
+        && s.in_app.is_some()
         && !s.in_app_minimized
         && !s.still_watching_open
         && s.resume_conflict.is_none()
