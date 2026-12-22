@@ -1159,15 +1159,43 @@ fn audio_panel(s: &State, t: &tok::Theme) -> El {
             ));
         }
     }
-    for track in &s.in_app_audio_tracks {
-        let ordinal = track.ordinal;
-        panel = panel.child(choice_row(
-            &accessibility_tag(&track.display_title, "audio"),
-            &format!("audio-track-{ordinal}"),
-            ordinal == current,
-            t,
-            move |s: &mut State| s.select_in_app_audio(ordinal),
-        ));
+    if !s.in_app_audio_tracks.is_empty() {
+        let list_height = (s.in_app_audio_tracks.len() as f32 * 40.0).min(if s.big_screen {
+            360.0
+        } else {
+            420.0
+        });
+        let mut tracks = col()
+            .key("in-app-audio-list")
+            .w_full()
+            .h(list_height)
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .t_scroll_edge_fade(16.0)
+            .gap(4.0);
+        for (idx, track) in s.in_app_audio_tracks.iter().enumerate() {
+            let ordinal = track.ordinal;
+            let duplicates = s
+                .in_app_audio_tracks
+                .iter()
+                .filter(|other| other.display_title == track.display_title)
+                .count();
+            let base_label = accessibility_tag(&track.display_title, "audio");
+            let label = if duplicates > 1 {
+                format!("Track {} · {base_label}", idx + 1)
+            } else {
+                base_label
+            };
+            tracks = tracks.child(choice_row(
+                &label,
+                &format!("audio-track-{ordinal}"),
+                ordinal == current,
+                t,
+                move |s: &mut State| s.select_in_app_audio(ordinal),
+            ));
+        }
+        panel = panel.child(tracks);
     }
     if !cfg!(feature = "tizen") {
         panel = panel
@@ -1220,7 +1248,7 @@ fn audio_panel(s: &State, t: &tok::Theme) -> El {
         .h_full()
         .justify_end()
         .items_end()
-        .pb(150.0)
+        .pb(96.0)
         .pr(24.0)
         .on_press(|s: &mut State| s.close_in_app_audio_menu())
         .child(theme::elevation::frosted(panel, t))
@@ -3363,7 +3391,7 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
             |s: &mut State| s.toggle_quality_menu(),
         ))
         .child(gear_row("Speed", &speed, "in-app-speed", t, |s| {
-            s.shift_in_app_speed(true)
+            s.cycle_in_app_speed()
         }))
         .child(gear_row("Fit / Fill", fit, "in-app-fit", t, |s| {
             s.toggle_in_app_fit()
@@ -3375,14 +3403,24 @@ fn gear_panel(s: &State, t: &tok::Theme) -> El {
         .child(gear_row("A–B loop", loop_label, "in-app-loop", t, |s| {
             s.cycle_loop()
         }))
-        .child(gear_heading("Navigate", t))
+        .children(
+            (!session.item.chapters.is_empty()
+                || !cfg!(feature = "tizen")
+                || s.queue_previous_available()
+                || s.in_app_prev.is_some()
+                || s.queue_next_available()
+                || s.in_app_next.is_some())
+            .then(|| gear_heading("Navigate", t)),
+        )
         .children((!session.item.chapters.is_empty()).then(|| {
             gear_row_menu("Chapters", "", "in-app-chapters", t, |s| {
                 s.toggle_in_app_chapters()
             })
         }))
-        .child(gear_row_menu("Go to time", "", "in-app-goto", t, |s| {
-            s.toggle_in_app_goto()
+        .children((!cfg!(feature = "tizen")).then(|| {
+            gear_row_menu("Go to time", "", "in-app-goto", t, |s| {
+                s.toggle_in_app_goto()
+            })
         }))
         .children(
             (s.queue_previous_available() || s.in_app_prev.is_some()).then(|| {

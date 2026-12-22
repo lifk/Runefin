@@ -2288,6 +2288,24 @@ impl State {
         }
     }
 
+    /// Cycle through playback speeds (1× → 1.25× → 1.5× → 2× → 0.5× → 0.75× → 1×) for single-
+    /// button menus like the player settings sheet so the user is never stuck at 2×.
+    pub fn cycle_in_app_speed(&mut self) {
+        if self.in_app.as_ref().is_some_and(|session| session.live) {
+            return;
+        }
+        self.show_in_app_osd();
+        let index = SPEEDS
+            .iter()
+            .position(|rate| (rate - self.in_app_speed).abs() < 0.001)
+            .unwrap_or(2);
+        let rate = SPEEDS[(index + 1) % SPEEDS.len()];
+        self.in_app_speed = rate;
+        if let Some(session) = &self.in_app {
+            session.player.set_rate(rate);
+        }
+    }
+
     /// Set an arbitrary rate, snapping to the nearest speed the player offers. MPRIS clients
     /// send a rate rather than stepping through the OSD's list.
     pub fn set_in_app_speed(&mut self, rate: f64) {

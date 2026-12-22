@@ -222,17 +222,20 @@ pub fn plain_text(value: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// A 2 pt ring is 3 px at 1080p. A near-white ring is the only one that survives both a dark
-/// poster and the dark theme; on the light theme it flips to near-black.
+/// A 2 pt ring is 3 px at 1080p; on TV (`big_screen`) a 3 pt ring stays unmistakably readable
+/// from couch distance. A near-white ring is the only one that survives both a dark poster and
+/// the dark theme; on the light theme it flips to near-black.
 pub fn focus_width() -> f32 {
-    2.0
+    if is_big_screen() { 3.0 } else { 2.0 }
 }
 
-/// The focus ring colour: near-white in the dark theme, near-black in the light one. Both clear
-/// the 3:1 non-text minimum against the surfaces they sit on; accent blue did not.
+/// The focus ring colour: full white on TV dark mode, near-white on desktop dark, near-black on
+/// the light theme. All clear the 3:1 non-text minimum against the surfaces they sit on.
 pub fn ring() -> Color {
     if is_light() {
         Color::BLACK.alpha(0.82)
+    } else if is_big_screen() {
+        Color::WHITE
     } else {
         Color::WHITE.alpha(0.92)
     }
@@ -271,7 +274,10 @@ impl FocusVisual for El {
 
     fn focus_on_light(self) -> El {
         if is_big_screen() {
-            self.focus_ring(focus_width(), -focus_width(), colors().bg.alpha(0.92))
+            // A white primary CTA (like the home hero Resume button) disappears with an inset dark
+            // edge from couch distance; an offset vivid accent halo around the button makes focus
+            // immediately unmistakable against both the white fill and the dark backdrop.
+            self.focus_ring(3.5, 3.0, accent())
         } else {
             self.focus_ring(focus_width(), 2.0, colors().bg.alpha(0.92))
         }
@@ -1146,7 +1152,7 @@ pub mod icon {
     pub static SETTINGS: Icon = Icon {
         name: "runefin-settings",
         view: 20.0,
-        body: r#"<circle cx="10" cy="10" r="2.5" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>"#,
+        body: r#"<path d="M8.6 2.2h2.8l.5 2a6 6 0 0 1 1.5.6l1.8-1 2 2-1 1.8c.26.47.46.97.6 1.5l2 .5v2.8l-2 .5a6 6 0 0 1-.6 1.5l1 1.8-2 2-1.8-1a6 6 0 0 1-1.5.6l-.5 2H8.6l-.5-2a6 6 0 0 1-1.5-.6l-1.8 1-2-2 1-1.8a6 6 0 0 1-.6-1.5l-2-.5V8.6l2-.5c.14-.53.34-1.03.6-1.5l-1-1.8 2-2 1.8 1c.47-.26.97-.46 1.5-.6z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/><circle cx="10" cy="10" r="2.6" stroke="currentColor" stroke-width="1.5" fill="none"/>"#,
     };
     pub static PLAY: Icon = Icon {
         name: "runefin-play",

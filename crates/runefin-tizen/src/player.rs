@@ -140,6 +140,9 @@ static MAIN_QUEUE: Mutex<Vec<Box<dyn FnOnce() + Send>>> = Mutex::new(Vec::new())
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
 static SCALE_BITS: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 static ACTIVE: Mutex<Option<Weak<Shared>>> = Mutex::new(None);
+/// Serializes async AVPlay teardown against the next `player_create`, since Tizen's hardware
+/// media pipeline only allows one active decoder instance at a time.
+static TEARDOWN_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn init() {
     runefin::tizen::install_player_backend(Box::new(AvBackend));
@@ -612,35 +615,69 @@ impl Drop for Playback {
         // seek; queued controls still run in order before the stop message.
         self.shared.closing.store(true, Ordering::Release);
         self.shared.seek_cv.notify_all();
-        let sender = self.control_tx.lock().ok().and_then(|mut slot| slot.take());
-        if let Some(tx) = sender {
-            let _ = tx.send(ControlMessage::Stop);
-        }
-        if let Ok(mut slot) = self.control_join.lock()
-            && let Some(join) = slot.take()
-        {
-            let _ = join.join();
-        }
-        let handle = self.shared.handle.swap(0, Ordering::AcqRel) as PlayerH;
-        if !handle.is_null()
-            && let Ok(api) = api()
-        {
-            // SAFETY: handle was created by player_create and belongs to this Playback.
-            unsafe {
-                (api.set_completed_cb)(handle, None, null_mut());
-                (api.set_error_cb)(handle, None, null_mut());
-                (api.set_buffering_cb)(handle, None, null_mut());
-                (api.stop)(handle);
-                (api.unprepare)(handle);
-                (api.destroy)(handle);
-            }
-        }
         if let Ok(mut active) = ACTIVE.lock() {
             let same = active
                 .as_ref()
                 .is_some_and(|weak| weak.as_ptr() == Arc::as_ptr(&self.shared));
             if same {
                 *active = None;
+            }
+        }
+        let sender = self.control_tx.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(tx) = sender {
+            let _ = tx.send(ControlMessage::Stop);
+        }
+        let join = self
+            .control_join
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        let handle_raw = self.shared.handle.swap(0, Ordering::AcqRel);
+        // Keep `Shared` alive until callbacks are cleared and `player_destroy` finishes so an
+        // in-flight AVPlay callback can never observe a freed `Shared`.
+        let shared_keepalive = Arc::clone(&self.shared);
+        let teardown = move || {
+            let _guard = TEARDOWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(join) = join {
+                let _ = join.join();
+            }
+            let handle = handle_raw as PlayerH;
+            if !handle.is_null()
+                && let Ok(api) = api()
+            {
+                // SAFETY: handle was created by player_create and belongs to this Playback.
+                unsafe {
+                    (api.set_completed_cb)(handle, None, null_mut());
+                    (api.set_error_cb)(handle, None, null_mut());
+                    (api.set_buffering_cb)(handle, None, null_mut());
+                    (api.stop)(handle);
+                    (api.unprepare)(handle);
+                    (api.destroy)(handle);
+                }
+            }
+            drop(shared_keepalive);
+        };
+        // Offload AVPlay stop/unprepare/destroy off the UI thread so pressing Back returns to
+        // Home/Detail immediately instead of stalling for 300–1000 ms on HLS/codec teardown.
+        if std::thread::Builder::new()
+            .name("avplay-teardown".into())
+            .spawn(teardown)
+            .is_err()
+        {
+            // Fallback if thread creation ever fails: keep the handle clean synchronously.
+            let _guard = TEARDOWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let handle = handle_raw as PlayerH;
+            if !handle.is_null()
+                && let Ok(api) = api()
+            {
+                unsafe {
+                    (api.set_completed_cb)(handle, None, null_mut());
+                    (api.set_error_cb)(handle, None, null_mut());
+                    (api.set_buffering_cb)(handle, None, null_mut());
+                    (api.stop)(handle);
+                    (api.unprepare)(handle);
+                    (api.destroy)(handle);
+                }
             }
         }
     }
@@ -915,6 +952,10 @@ fn create_and_prepare(
     window: usize,
     audio_only: bool,
 ) -> Result<usize, String> {
+    // Wait for any in-flight async teardown of a previous Playback to release the hardware
+    // decoder before creating a new AVPlay handle.
+    let _teardown_done = TEARDOWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    drop(_teardown_done);
     let mut handle: PlayerH = null_mut();
     // SAFETY: handle is a valid out pointer.
     let rc = unsafe { (api.create)(&mut handle) };

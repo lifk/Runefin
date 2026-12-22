@@ -19,9 +19,11 @@ impl State {
             requests.push(request);
         }
         // Every card in a horizontal rail, not just the first screenful: scrolling the rail
-        // must not expose empty boxes until the reader clicks one. `latest` rails render as
-        // `wide_card`s, so request their 16:9 backdrop (with poster fallback) to match
-        // `resume_image_key`.
+        // must not expose empty boxes until the reader clicks one. Request `next_up` at High
+        // priority right after Continue Watching so its posters never starve behind dozens of
+        // `latest` backdrops. `latest` and `collections` render as `wide_card`s, so request their
+        // 16:9 backdrop (with poster fallback) to match `resume_image_key`.
+        requests.extend(self.image_requests(self.home_data.next_up.iter(), ImagePriority::High));
         requests.extend(
             self.wide_image_requests(
                 self.home_data
@@ -31,11 +33,10 @@ impl State {
                 ImagePriority::Low,
             ),
         );
-        requests.extend(self.image_requests(self.home_data.next_up.iter(), ImagePriority::Low));
         requests.extend(self.image_requests(self.home_data.on_now.iter(), ImagePriority::Low));
-        requests
-            .extend(self.image_requests(self.home_data.recently_played.iter(), ImagePriority::Low));
-        requests.extend(self.image_requests(self.home_data.collections.iter(), ImagePriority::Low));
+        requests.extend(
+            self.wide_image_requests(self.home_data.collections.iter(), ImagePriority::Low),
+        );
         self.send_images(requests);
     }
 
@@ -195,7 +196,8 @@ impl State {
                 self.image_request(&client, id, tag, kind, self.image_width(POSTER_WIDTH))
             {
                 // A few items on the live server answer the chosen image with a 0-byte 200;
-                // their Backdrop is valid, so a card can still show art instead of a letter.
+                // fall back to the item's own Backdrop, or for episodes whose series Primary
+                // failed, to the episode's own Primary still so the card still shows art.
                 let fallback = (kind != ImageKind::Backdrop)
                     .then(|| item.image_tag(ImageKind::Backdrop))
                     .flatten()
@@ -207,6 +209,20 @@ impl State {
                             Some(tag),
                             None,
                         )
+                    })
+                    .or_else(|| {
+                        (id != item.id.as_str())
+                            .then(|| item.image_tag(ImageKind::Primary))
+                            .flatten()
+                            .map(|tag| {
+                                client.image_url(
+                                    &item.id,
+                                    ImageKind::Primary,
+                                    self.image_width(POSTER_WIDTH),
+                                    Some(tag),
+                                    None,
+                                )
+                            })
                     });
                 requests.push((request.0, request.1, fallback, priority));
             }

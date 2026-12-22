@@ -2139,19 +2139,23 @@ fn in_app_zones(s: &State) -> Vec<Zone> {
         {
             nav_keys.push("in-app-chapters".into());
         }
-        nav_keys.push("in-app-goto".into());
+        if !cfg!(feature = "tizen") {
+            nav_keys.push("in-app-goto".into());
+        }
         if s.queue_previous_available() || s.in_app_prev.is_some() {
             nav_keys.push("in-app-prev-episode".into());
         }
         if s.queue_next_available() || s.in_app_next.is_some() {
             nav_keys.push("in-app-next-episode".into());
         }
-        zones.push(Zone {
-            keys: nav_keys,
-            columns: 2,
-            parent: None,
-            parent_at: None,
-        });
+        if !nav_keys.is_empty() {
+            zones.push(Zone {
+                keys: nav_keys,
+                columns: 2,
+                parent: None,
+                parent_at: None,
+            });
+        }
         let mut device_keys = vec!["in-app-transfer".into(), "in-app-stats-toggle".into()];
         if !cfg!(feature = "tizen") {
             device_keys.push("in-app-minimize".into());
