@@ -784,6 +784,7 @@ impl State {
             // behind the real one.
             self.forget_prefetch();
         }
+        let audio_language = self.audio_language.clone();
         self.in_app_start.request(
             (
                 client,
@@ -797,13 +798,14 @@ impl State {
                 start_ms,
                 audio,
                 audio_index,
+                audio_language,
                 prefetched,
             ),
             |(
                 client,
                 item_id,
                 source,
-                request,
+                mut request,
                 cap,
                 fallback,
                 surface,
@@ -811,9 +813,22 @@ impl State {
                 start_ms,
                 audio,
                 _audio_index,
+                audio_language,
                 prefetched,
             )| {
                 let negotiated = if prefetched.is_none() {
+                    // Items launched from Home/Library/Search omit `MediaSources`, so resolve
+                    // `audio_stream_index` from `playback_item` before `PlaybackInfo` so Jellyfin
+                    // never picks a fallback AC3 commentary over the preferred DTS/TrueHD track.
+                    if let (Some(client), Some(req)) = (client.as_ref(), request.as_mut())
+                        && req.audio_stream_index.is_none()
+                        && let Ok(full_item) = client.playback_item(&item_id)
+                    {
+                        let tracks = full_item.audio_tracks();
+                        if let Some(preferred) = preferred_audio_track(&tracks, &audio_language) {
+                            req.audio_stream_index = Some(preferred.index);
+                        }
+                    }
                     match (client.as_ref(), request.as_ref()) {
                         (Some(client), Some(request)) => {
                             client.playback_info(&item_id, request).ok()
@@ -2525,10 +2540,13 @@ impl State {
                     })
                 });
             // A single-track server stream (Transcode OR DirectStream) has only one embedded audio
-            // stream, and on Tizen switching to DTS/TrueHD from a DirectPlay session requires the
-            // server to transcode audio to EAC3/AC3. Restart at the same position with the chosen
-            // Jellyfin `MediaStream.Index` so switching audio always works.
-            if (session.play_method != "DirectPlay" && count <= 1) || tizen_needs_server_transcode {
+            // stream, and on Tizen switching to DTS/TrueHD (or when AVPlay dropped unsupported
+            // tracks so `count != in_app_audio_tracks.len()`) requires restarting at the same
+            // position with the chosen Jellyfin `MediaStream.Index`.
+            if (session.play_method != "DirectPlay" && count <= 1)
+                || tizen_needs_server_transcode
+                || (cfg!(feature = "tizen") && count != self.in_app_audio_tracks.len() as i32)
+            {
                 let item = session.item.clone();
                 let position = session.position_ms;
                 let paused = session.paused;
